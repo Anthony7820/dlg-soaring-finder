@@ -12,6 +12,7 @@
 <script src="https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.11.0/proj4.js"></script>
 <script src="physics.js"></script>
+<script src="brief.js"></script>
 <style>
   :root{
     --bg:#0b0f16; --bg2:#070a10;
@@ -58,6 +59,43 @@
       background:rgba(11,15,22,.92);backdrop-filter:blur(5px);border:1px solid var(--line);border-radius:11px;
       padding:8px 11px;font-size:12px;box-shadow:var(--shadow);cursor:pointer;overflow:hidden;white-space:nowrap}
     #flyBanner>span:last-child{overflow:hidden;text-overflow:ellipsis}
+  }
+  /* ---- the answer card ---- */
+  .bc{background:rgba(11,15,22,.94);border:1px solid var(--line);border-radius:13px;
+      padding:11px 13px;box-shadow:var(--shadow);cursor:pointer;user-select:none;
+      -webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px)}
+  .bc-top{display:flex;align-items:center;gap:8px}
+  .bc-dot{width:9px;height:9px;border-radius:50%;flex:0 0 auto;box-shadow:0 0 9px currentColor}
+  .bc-word{font-weight:800;font-size:15px;letter-spacing:.01em}
+  .bc-win{margin-left:auto;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .bc-chev{color:var(--faint);font-size:11px;margin-left:6px}
+  .bc-big{font-size:30px;font-weight:800;line-height:1.08;margin-top:5px;color:var(--text);
+          font-variant-numeric:tabular-nums}
+  .bc-big small{font-size:14px;font-weight:600;color:var(--muted)}
+  .bc-alt{font-size:12px;font-weight:600;color:var(--muted);margin-left:9px}
+  .bc-sub{font-size:11.5px;color:var(--muted);margin-top:2px}
+  .bc-detail{margin-top:10px;border-top:1px solid var(--line);padding-top:9px;
+             max-height:52vh;overflow-y:auto;overflow-x:hidden;cursor:default;
+             padding-right:8px;scrollbar-width:thin}
+  .bc-sec{font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--faint);
+          font-weight:700;margin:10px 0 5px}
+  .bc-sec:first-child{margin-top:0}
+  /* Values wrap to their own right-aligned line rather than clipping: a number
+     a pilot cannot finish reading is worse than one that costs a line. */
+  .bc-row{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;padding:5px 0;
+          border-bottom:1px dotted rgba(255,255,255,.055)}
+  .bc-rl{font-size:12px;color:var(--text);flex:1 1 55%;min-width:0}
+  .bc-why{display:block;font-size:10.5px;color:var(--faint);line-height:1.4;margin-top:1px}
+  .bc-rv{font-size:12.5px;font-weight:700;color:var(--accent-2);margin-left:auto;
+         text-align:right;font-variant-numeric:tabular-nums}
+  .bc-strong .bc-rv{color:var(--text);font-size:14px}
+  .bc-warn{font-size:11px;color:#f5b942;margin:7px 0;line-height:1.45}
+  .bc-note{font-size:10.5px;color:var(--faint);line-height:1.5;margin-top:9px}
+  #briefCard{display:none}
+  @media (max-width:760px){
+    /* On a phone this IS the app: pinned over the map, thumb-reachable. */
+    #briefCard{display:block;position:absolute;left:9px;right:9px;bottom:10px;z-index:1200}
+    #briefMount{display:none}
   }
   #reticle{display:none;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:1150;pointer-events:none;color:var(--accent-2);font-size:26px;text-shadow:0 0 6px rgba(0,0,0,.8),0 0 2px #000;font-weight:700}
   #placeHere{display:none;position:absolute;bottom:18px;left:50%;transform:translateX(-50%);z-index:1150;border:none;border-radius:11px;padding:11px 18px;font-size:13px;font-weight:700;color:var(--ink);background:linear-gradient(180deg,var(--accent-2),var(--accent));box-shadow:0 8px 22px -8px rgba(78,161,255,.8),var(--shadow);cursor:pointer}
@@ -523,6 +561,7 @@
         </div>
         <label class="row" id="wspdRow">Wind speed <span class="val" id="wspdLbl">6 m/s</span>
           <input type="range" id="wspd" min="0" max="20" value="6"></label>
+        <div id="briefMount" style="margin-bottom:12px"></div>
         <div class="simwrap">
           <div class="sim-title">🌡️ Thermal forecast <span>live convective data</span></div>
           <div id="condBox"></div>
@@ -639,6 +678,7 @@
     <div id="map"></div>
     <div id="flyBanner"></div>
     <div id="centerCross" aria-hidden="true"></div>
+    <div id="briefCard" class="bc"></div>
     <div id="reticle" aria-hidden="true">✛</div>
     <button id="placeHere">Place flight here</button>
     <div id="status"></div>
@@ -1382,6 +1422,9 @@ function updateConditions(){
       +' Elevation '+Math.round(soarEnv(i).elevM)+' m ('+soarEnv(i).elevSrc+'). '
       +'Forecast = Open-Meteo; always verify at the field.</div>';
   renderThrowWindow();
+  // The answer card reads the same functions this panel does, so refresh it
+  // wherever the panel refreshes -- aircraft change, hour change, new forecast.
+  if(window.Brief) try{ Brief.render(); }catch(e){}
 }
 // "When to throw today" — hour-by-hour thermal-day strip for the selected day (answers *when*, not just *where*)
 function renderThrowWindow(){
