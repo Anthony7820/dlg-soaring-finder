@@ -96,6 +96,14 @@
 
   /** Collect everything the card needs. Returns null if there is no forecast. */
   function gather() {
+    // With live wind switched off the pilot is driving the month, hour and
+    // wind dial by hand, and the physics has no radiation or mixing-height to
+    // work from. windCache may still hold a forecast from earlier, and the
+    // card was happily reporting those numbers as if they were current --
+    // claiming "+0.58 m/s, Workable" over a hand-set 20 m/s wind in January.
+    // That is exactly the invented number this card promises never to show.
+    var lw = document.getElementById('liveWind');
+    if (lw && !lw.checked) return null;
     if (typeof windCache === 'undefined' || !windCache || !windCache.time) return null;
     var sel = 0;
     var slider = document.getElementById('fhour');
@@ -245,9 +253,12 @@
     if (!list.length) return;
     var d = gather(), html, cls;
     if (!d) {
+      var lwOff = (function () { var e = document.getElementById('liveWind'); return e && !e.checked; })();
       html = '<div class="bc-top"><span class="bc-dot" style="background:#8a93a0"></span>'
         + '<span class="bc-word" style="color:#8a93a0">Turn on live wind</span></div>'
-        + '<div class="bc-sub">for a real forecast at this spot</div>' + gold();
+        + '<div class="bc-sub">' + (lwOff
+            ? 'manual wind is set \u2014 no forecast to solve from'
+            : 'for a real forecast at this spot') + '</div>' + gold();
       cls = 'bc';
     } else {
       html = headline(d) + gold() + (expanded ? '<div class="bc-detail">' + detail(d) + '</div>' : '');

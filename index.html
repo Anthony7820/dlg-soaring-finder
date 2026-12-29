@@ -1134,7 +1134,12 @@ function updateSim(){
   let liftMS;
   if(WF){
     let here=null;
-    try{ const rc=gridRCAt(...wxRef()); if(rc) here=Math.max(0, sampleWF(WF.F.wvel, rc.r, rc.c)); }catch(e){}
+    // Sample at the LIVE map centre, not wxRef(): wxRef is pinned to the cached
+    // forecast cell, which is ~5.5 km across and does not move when you pan
+    // within it. Lift is terrain, and terrain changes from valley to ridge
+    // inside that cell, so the forecast point is the wrong place to ask.
+    try{ const mc=map.getCenter(); const rc=gridRCAt(mc.lat, mc.lng);
+         if(rc) here=Math.max(0, sampleWF(WF.F.wvel, rc.r, rc.c)); }catch(e){}
     liftMS = (here!=null) ? here : WF.liftMax;
   } else liftMS = spd*0.42;
   // Minimum sink from the solved drag polar for this aircraft at its ACTUAL
@@ -2371,7 +2376,20 @@ function loadElevTile(z,x,y){
         const ctx=cv.getContext('2d');ctx.drawImage(img,0,0);
         let d;try{d=ctx.getImageData(0,0,256,256).data;}catch(e){si++;return tryNext();}
         const el=new Float32Array(256*256);
-        for(let i=0;i<256*256;i++)el[i]=(d[i*4]*256+d[i*4+1]+d[i*4+2]/256)-32768;
+        // Terrarium tiles carry ocean BATHYMETRY as well as land. Decoded raw,
+        // the seafloor becomes terrain: kilometres of seamounts and trenches
+        // that the wind solver reads as hills. A point in the open Pacific was
+        // reporting ~900 ft/min of "slope lift" over flat water, and -- far
+        // worse for real use -- at any COASTAL site the grid maximum used to
+        // normalise the whole lift heatmap was being set by underwater relief,
+        // scaling down the genuine lift over land.
+        // Air flows over the sea SURFACE, which sits at sea level. Clamp only
+        // what is deep enough to be certainly ocean, so real land depressions
+        // (Death Valley -86 m) are left untouched.
+        for(let i=0;i<256*256;i++){
+          const v=(d[i*4]*256+d[i*4+1]+d[i*4+2]/256)-32768;
+          el[i] = v < -200 ? 0 : v;
+        }
         elevCache.set(key,el);resolve(el);
       };
       img.onerror=()=>{si++;tryNext();};
@@ -2794,6 +2812,10 @@ document.getElementById('liveWind').addEventListener('change',async e=>{
       alert('Could not fetch live wind ('+err.message+'). Using the manual dial instead.');
     }
   } else { setLiveUI(false); onWindChanged(); }
+  // Whichever way this went -- switched off, switched on, or the fetch failed
+  // and we fell back to the dial -- the card must restate what it is now
+  // sourcing from rather than keep showing the last forecast it saw.
+  if(window.Brief) try{ Brief.render(); }catch(_){}
 });
 // when live wind is on and you pan to a new area, refresh the forecast for it (cached by ~5 km grid)
 let _wxMoveTimer=null;
@@ -2803,7 +2825,11 @@ map.on('moveend',()=>{
   _wxMoveTimer=setTimeout(async()=>{
     const c=map.getCenter();
     if(Math.abs(c.lat-windCache.lat)<0.05 && Math.abs(c.lng-windCache.lon)<0.05){
-      updateVerdict(); updateConditions();   // same forecast cell — just refresh the live-center labels
+      // Same forecast cell, but NOT the same ground: 0.05 deg is ~5.5 km, easily
+      // valley to ridge. The flight estimate samples lift at the point you are
+      // over, so it has to recompute on every pan or it keeps reporting the
+      // spot you just left.
+      updateVerdict(); updateConditions(); updateSim();
       return;
     }
     try{ await refreshLiveWind(); updateWindLabel(); onWindChanged(); }catch(e){}
