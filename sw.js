@@ -16,7 +16,7 @@
        bandwidth saving available -- the ground you fly most gets downloaded
        once instead of on every visit.
    =========================================================================== */
-const VERSION = 'v2.5.0';
+const VERSION = 'v2.6.0';
 const SHELL = 'shell-' + VERSION;
 const TILES = 'tiles-' + VERSION;
 const TILE_CAP = 600;                      // ~30-60 MB of elevation/basemap
