@@ -117,9 +117,16 @@ function pickHandle(){
   show(h('div',{class:'step'},h('h1',{},'Pick a handle'),h('p',{},'This is the name on the board. Your email stays private.'),
     h('form',{onsubmit:busy(async()=>{
       const v=name.value.trim(); if(v.length<2) throw new Error('Use at least 2 characters.');
-      await ask(sb.from('pilots').insert({id:me.id,handle:v})); me.handle=v; await enter();
+      const r=await sb.from('pilots').insert({id:me.id,handle:v});
+      if(r.error&&r.error.code==='23505') return catchUp();               // already picked in another tab
+      await ask(r); me.handle=v; await enter();
     })},h('label',{},'Handle',name),h('div',{class:'btns'},h('button',{},'Save handle')))));
   name.focus();
+}
+async function catchUp(){            // another tab may have picked the handle while this one sat waiting
+  if(!me||me.handle) return;
+  const who=me, p=await ask(sb.from('pilots').select('handle').eq('id',who.id).maybeSingle());
+  if(p&&me===who&&!who.handle){ who.handle=p.handle; await enter(); }
 }
 async function enter(openId){
   const code=readInvite();
@@ -320,7 +327,7 @@ async function start(session){
 }
 function failed(e){ show(h('div',{class:'step'},h('h1',{},'No signal'),h('p',{},e.message),h('button',{onclick:()=>location.reload()},'Try again'))); }
 document.getElementById('signOut').onclick=busy(async()=>{ await sb.auth.signOut({scope:'local'}); });
-document.addEventListener('visibilitychange',()=>{ if(!document.hidden) refresh(); });
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ refresh(); catchUp().catch(()=>{}); } });
 window.addEventListener('hashchange',()=>{ if(location.hash.startsWith('#join=')) location.reload(); });
 let current;                         // rebuild the page only when the person changes, not on token refreshes
 sb.auth.onAuthStateChange((ev,session)=>{
