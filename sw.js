@@ -22,7 +22,8 @@ const TILES = 'tiles-' + VERSION;
 const TILE_CAP = 600;                      // ~30-60 MB of elevation/basemap
 
 const SHELL_FILES = [
-  '/', '/index.html', '/physics.js', '/brief.js', '/airspace.js', '/manifest.webmanifest',
+  '/', '/index.html', '/physics.js', '/brief.js', '/airspace.js',
+  '/launch.js', '/landcover.js', '/manifest.webmanifest',
   '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/club-icon.svg'
 ];
 
