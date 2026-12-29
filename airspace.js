@@ -111,9 +111,13 @@
     if (key === 'class') {
       // Mode C veils are an advisory ring, not an authorisation requirement.
       if (t === 'MODE-C' || lt.indexOf('MODE') >= 0) return null;
-      if (cls === 'B') return { level: 'restricted', why: 'Class B surface area — ' + name + ': authorisation required' };
-      if (cls === 'C') return { level: 'restricted', why: 'Class C surface area — ' + name + ': authorisation required' };
-      if (cls === 'D') return { level: 'restricted', why: 'Class D surface area — ' + name + ': authorisation required' };
+      // Controlled airspace is an AUTHORISATION question, not a closed door.
+      // The FAA publishes a per-cell ceiling grid (UASFM) saying exactly how
+      // high LAANC will clear you here, often the full 400 ft. at() resolves
+      // these against that grid; laanc:true marks them as resolvable.
+      if (cls === 'B' || cls === 'C' || cls === 'D')
+        return { level: 'restricted', laanc: true, cls: cls, name: name,
+                 why: 'Class ' + cls + ' surface area — ' + name + ': authorisation required' };
       if (cls === 'E') {
         // Only E2 (surface) matters down here; E5 starts at 700/1200 AGL.
         if (floorFt(a) > 0) return null;
@@ -191,6 +195,18 @@
     return S;
   }
 
+  // US jurisdiction, generously bounded: lower 48, Alaska, Hawaii, PR/VI.
+  var US_BOXES = [
+    [-128, 23, -65, 50], [-170, 51, -129, 72], [-161, 18.5, -154, 23], [-68, 17.4, -64, 19]
+  ];
+  function inUS(lat, lon) {
+    for (var i = 0; i < US_BOXES.length; i++) {
+      var B = US_BOXES[i];
+      if (lon >= B[0] && lat >= B[1] && lon <= B[2] && lat <= B[3]) return true;
+    }
+    return false;
+  }
+
   /** Point verdict. Never claims "clear" unless data actually loaded. */
   function at(lat, lon) {
     if (S.state !== 'ready') {
@@ -198,6 +214,21 @@
         ? 'FAA airspace unavailable — check B4UFLY before you fly'
         : 'FAA airspace still loading — check B4UFLY before you fly',
         hits: [], ceilingFt: null, partial: true };
+    }
+    // Outside the fetched box we hold no features, so every point would come
+    // back "clear" -- the precise failure this module exists to remove. The
+    // radius search reaches well past one screen, so this is reachable in
+    // normal use, not a corner case.
+    // The FAA publishes airspace for US jurisdiction only. Outside it these
+    // layers legitimately return nothing, and reporting that absence as
+    // "clear" would tell a pilot in Switzerland the air had been checked.
+    if (!inUS(lat, lon)) {
+      return { level: 'unknown', reason: 'outside FAA coverage — check your national authority',
+               hits: [], ceilingFt: null, partial: true };
+    }
+    if (!S.bbox || lon < S.bbox[0] || lat < S.bbox[1] || lon > S.bbox[2] || lat > S.bbox[3]) {
+      return { level: 'unknown', reason: 'outside the loaded FAA area — not checked here',
+               hits: [], ceilingFt: null, partial: true };
     }
     var hits = [], ceiling = null, worst = 'clear';
     for (var i = 0; i < S.features.length; i++) {
@@ -217,11 +248,43 @@
       if (c.level === 'restricted') worst = 'restricted';
       else if (c.level === 'caution' && worst !== 'restricted') worst = 'caution';
     }
+    // Resolve controlled airspace against the LAANC ceiling grid. Reporting
+    // "do not fly" across a whole Class C when the FAA publishes a 400 ft
+    // ceiling there is wrong, and it is wrong in the direction that sends a
+    // pilot away from a field they are entitled to fly.
+    hits.forEach(function (h) {
+      if (!h.laanc) return;
+      if (ceiling == null) {
+        h.why = 'Class ' + h.cls + ' surface area — ' + h.name
+              + ': authorisation required, no LAANC grid published here';
+        return;                                        // stays restricted
+      }
+      if (ceiling <= 0) {
+        h.why = 'Class ' + h.cls + ' surface area — ' + h.name
+              + ': LAANC ceiling is 0 ft — no authorisation available here';
+        return;                                        // stays restricted
+      }
+      h.level = 'caution';
+      h.why = 'Class ' + h.cls + ' (' + h.name + ') — LAANC to '
+            + ceiling + ' ft' + (ceiling >= WORK_CEILING_FT ? ', the full recreational ceiling' : '');
+    });
+    // Recompute severity: a hit may have just been downgraded.
+    worst = 'clear';
+    hits.forEach(function (h) {
+      if (h.level === 'restricted') worst = 'restricted';
+      else if (h.level === 'caution' && worst !== 'restricted') worst = 'caution';
+    });
     if (ceiling === 0 && worst === 'clear') worst = 'restricted';
 
     var reason;
+    var seen = {};
+    hits = hits.filter(function (h) {
+      if (seen[h.why]) return false; seen[h.why] = 1; return true;
+    });
     if (hits.length) reason = hits.map(function (h) { return h.why; }).join(' · ');
-    else if (ceiling != null) reason = 'LAANC grid: ' + ceiling + ' ft ceiling here';
+    else if (ceiling != null) reason = (ceiling > 0
+      ? 'LAANC ceiling ' + ceiling + ' ft here — dynamic TFRs NOT checked'
+      : 'LAANC ceiling is 0 ft here — no authorisation available');
     else reason = 'No FAA airspace here — dynamic TFRs NOT checked';
 
     return { level: worst, reason: reason, hits: hits, ceilingFt: ceiling,

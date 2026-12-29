@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
-<title>DLG Thermal &amp; Slope Finder — Oceanside (92057)</title>
+<title>DLG Thermal &amp; Slope Finder — Irvine (92618)</title>
 <!-- Neither page declared an icon, so every load 404'd on /favicon.ico. The
      glider-and-thermal mark is generic to the app, not Lift Club specific. -->
 <link rel="icon" type="image/svg+xml" href="club-icon.svg"/>
@@ -25,6 +25,8 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.11.0/proj4.js"></script>
 <script src="physics.js"></script>
 <script src="airspace.js"></script>
+<script src="launch.js"></script>
+<script src="landcover.js"></script>
 <script src="brief.js"></script>
 <style>
   :root{
@@ -115,6 +117,13 @@
   .bc-a-ico{flex:none;font-size:13px;line-height:1.3}
   .bc-a-txt{flex:1;min-width:0}
   .bc-a-dim{opacity:.72}
+  .bc-ground{display:flex;align-items:flex-start;gap:8px;margin-top:7px;padding:7px 10px;
+             border-radius:10px;font-size:11.8px;line-height:1.35;
+             background:rgba(73,209,127,.07);border:1px solid rgba(73,209,127,.18);color:#a8ddbf}
+  .bc-gr-ico{flex:none;font-size:12px;opacity:.9}
+  .bc-gr-txt{flex:1;min-width:0}
+  .bc-gr-txt b{color:#d6f2e1;font-weight:600}
+  .bc-gr-cover{opacity:.78}
   .bc-g-busy{opacity:.8;cursor:default}
   .bc-g-busy .bc-g-ico{animation:bcspin 1.1s linear infinite;display:inline-block}
   @keyframes bcspin{to{transform:rotate(360deg)}}
@@ -545,7 +554,7 @@
         </div>
         <div>
           <h1>DLG <span class="em">Thermal &amp; Slope</span> Finder</h1>
-          <p>Topographic soaring scout · <span class="pin">Oceanside&nbsp;CA · 92057</span></p>
+          <p>Topographic soaring scout · <span class="pin">Irvine&nbsp;CA · 92618</span></p>
         </div>
       </div>
     </header>
@@ -678,7 +687,7 @@
         <h2><span class="ico" style="color:#ffd66b"><svg width="13" height="13" viewBox="0 0 14 14" fill="none"><path d="M7 1.2l1.6 3.4 3.7.4-2.8 2.5.8 3.7L7 9.7 3.7 11.6l.8-3.7L1.7 5l3.7-.4L7 1.2z" fill="currentColor"/></svg></span>
           Epic spots <span class="sub">wide search</span></h2>
         <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px">
-          <input id="zipInput" value="92057" placeholder="ZIP" inputmode="numeric"
+          <input id="zipInput" value="92618" placeholder="ZIP" inputmode="numeric"
             style="width:84px;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:8px;font-size:12px;font-family:var(--mono)">
           <input id="radiusMi" type="number" value="25" min="2" max="60"
             style="width:64px;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:8px;font-size:12px;font-family:var(--mono)">
@@ -744,7 +753,7 @@
           <b>Wind model:</b> a diagnostic, mass-conserving flow approximation (not full CFD). It captures
           deflection, ridge speed-up, orographic lift/sink and an empirical lee rotor — useful for planning,
           but real low-level flow is more complex. Treat rotor/lift as guidance, not guarantees.<br><br>
-          <b>Safety / legal:</b> Airspace data here is approximate and for planning only. 92057 borders <b>Camp Pendleton</b> (military, no overflight), <b>KOKB</b> and <b>KCRQ</b> airports. Before flying, always confirm with the FAA <a class="lnk" href="https://www.faa.gov/uas/getting_started/b4ufly" target="_blank">B4UFLY</a> app, LAANC, and current NOTAMs. Recreational flyers must stay ≤400 ft AGL, within line of sight, and follow the FAA Recreational rules &amp; a CBO safety code. I'm not a legal authority — verify before you fly.
+          <b>Safety / legal:</b> Airspace comes from the FAA's own published datasets — the same source behind B4UFLY and LAANC — covering Class B/C/D/E surface areas, special use airspace, standing national defense and national security restrictions, stadiums, and the LAANC ceiling grid. <b>Dynamic TFRs are NOT included</b>: wildfire, VIP movement and airshow restrictions are published through a feed this app cannot read from the browser, and they appear with little notice. <b>Always check <a class="lnk" href="https://www.faa.gov/uas/getting_started/b4ufly" target="_blank">B4UFLY</a> and current NOTAMs before you fly.</b> Recreational flyers must stay ≤400 ft AGL, within line of sight, and follow the FAA Recreational rules &amp; a CBO safety code. I'm not a legal authority — verify before you fly.
         </div>
       </div>
       <div id="appver"></div>
@@ -775,7 +784,8 @@ if(typeof L==='undefined'){
 }
 
 // ============================ CONFIG ============================
-const CENTER = [33.246, -117.265];   // Oceanside 92057 (inland-ish)
+const CENTER = [33.700, -117.780];   // Irvine CA — biased NE toward Loma Ridge,
+                                     // where the terrain worth soaring actually is
 const map = L.map('map',{zoomControl:true}).setView(CENTER, 13);
 // selectable base maps (all keyless, CORS-friendly)
 const baseLayers={
@@ -837,7 +847,9 @@ function saveAircraft(){ try{ localStorage.setItem('dlgAircraft',JSON.stringify(
   over:{auw:AC.auw,area:AC.area,CLmax:AC.CLmax,slopeSweet:AC.slopeSweet,rotorTol:AC.rotorTol,ballastMax:AC.ballastMax,windMax:AC.windMax}})); }catch(e){} }
 loadAircraft();
 
-// Known airspace features for the Oceanside area (APPROXIMATE — planning only).
+// LEGACY, and deliberately kept small: these hand-entered features near
+// Oceanside are now only a fallback for the moments before the real FAA data
+// lands, and a cross-check against it. airspaceStatus() prefers Airspace.at().
 // Airports: hard ring (no-fly without authorization) + caution ring.
 const AIRPORTS = [
   {name:'Oceanside Muni (KOKB)', lat:33.2173, lon:-117.3539, hard:0.8, caution:5.0},
@@ -924,6 +936,92 @@ function airspaceStatus(lat,lon){
 // Pull FAA airspace for whatever the map is showing, then re-rank so the
 // rankings reflect it. Debounced; the module itself skips a refetch when the
 // new view is already inside what it holds.
+// Terrain slope at a lat/lon, so the launch scorer can reject ground you
+// could not plant your feet on. Null outside the loaded grid.
+function slopeDegAt(lat,lon){
+  if(!A||!A.slopeDeg||!G) return null;
+  const rc=gridRCAt(lat,lon); if(!rc) return null;
+  const v=A.slopeDeg[rc.r*G.w+rc.c];
+  return Number.isFinite(v)?v:null;
+}
+// ---- NLCD land cover grid, aligned to the terrain grid ----
+let LC=null, _lcSeq=0, _gridStamp=0;
+async function loadLandCover(){
+  if(!window.LandCover || !LandCover.available() || !G || !G.tiles) return;
+  const my=++_lcSeq;
+  const {z,x0,y0,nx,ny}=G.tiles, W=G.w, H=G.h;
+  const arr=new Uint8Array(W*H);
+  let got=0;
+  const jobs=[];
+  for(let ty=0;ty<ny;ty++)for(let tx=0;tx<nx;tx++){
+    jobs.push(LandCover.loadTile(z,x0+tx,y0+ty).then(t=>{
+      if(!t) return;
+      got++;
+      const ox=tx*256, oy=ty*256;
+      for(let r=0;r<256;r++){
+        const dst=(oy+r)*W+ox, src=r*256;
+        for(let c=0;c<256;c++) arr[dst+c]=t[src+c];
+      }
+    }).catch(()=>{}));
+  }
+  await Promise.all(jobs);
+  if(my!==_lcSeq) return;                  // a newer load is in flight
+  if(!got){
+    // No NLCD here (outside the US). Must NOT leave the previous region's
+    // grid in place: it is indexed against the CURRENT terrain grid, so the
+    // old array would be read at the new coordinates and cheerfully report
+    // California chaparral in the Alps.
+    LC=null; _lcKey=''; updateConditions();
+    if(window.Brief) Brief.render();
+    return;
+  }
+  LC={arr, stamp:Date.now(), tiles:got, grid:_gridStamp};
+  _lcKey='';                                // invalidate the point memo
+  if(A) rescore();
+  updateConditions();
+  if(window.Brief) Brief.render();
+}
+
+// How much to dock a candidate for being unlaunchable. The app used to rank
+// a thermal trigger in closed forest, open water or a fenced field first --
+// a perfect score at a place you cannot throw from is worse than no answer,
+// because it sends someone on a drive.
+function launchPenalty(lat,lon){
+  if(!window.Launch || Launch.state()!=='ready') return 0;   // unknown: do not guess
+  const best=Launch.nearest(lat,lon,slopeDegAt,1600);
+  if(!best) return 0.22;                      // no mapped open ground within a mile
+  // Walking a mile with a glider is a real cost; so is rough footing.
+  const far=Math.min(1,best.distanceM/1600);
+  return 0.18*far + 0.10*(1-best.score);
+}
+
+let _launchTimer=null;
+function refreshLaunch(){
+  if(!window.Launch) return;
+  clearTimeout(_launchTimer);
+  _launchTimer=setTimeout(()=>{
+    // OSM landcover is only worth fetching at a zoom where it is meaningful;
+    // a whole-county query would time out and tell you nothing useful.
+    if(map.getZoom()<12) return;
+    const b=map.getBounds();
+    Launch.loadFor({west:b.getWest(),south:b.getSouth(),east:b.getEast(),north:b.getNorth()})
+      .then(()=>{ drawLaunch(); if(window.Brief) Brief.render(); if(A) rescore(); })
+      .catch(()=>{});
+  },700);
+}
+const launchLayer=L.layerGroup().addTo(map);
+let showLaunch=true;
+function drawLaunch(){
+  launchLayer.clearLayers();
+  if(!window.Launch || Launch.state()!=='ready' || !showLaunch) return;
+  Launch.sites().forEach(s=>{
+    // Only draw ground big enough to be worth walking to, or the map turns
+    // into a sea of green slivers.
+    if(s.areaM2 < 1200) return;
+    L.polygon(s.ring,{color:'#49d17f',weight:1,fillColor:'#49d17f',fillOpacity:.10,interactive:false})
+      .addTo(launchLayer);
+  });
+}
 let _airTimer=null;
 function refreshAirspace(){
   if(!window.Airspace) return;
@@ -1420,13 +1518,43 @@ function soarEnv(i){
 // Bowen ratio (sensible/latent heat split) sets how much of the sun's energy
 // actually makes thermals. Dewpoint depression is a cheap proxy for surface
 // dryness: humid air near saturation puts energy into evaporation instead.
+// Land cover under the reported point, as an NLCD summary, or null.
+// Memoized per grid cell so panning does not re-walk the array.
+let _lcHere=null, _lcKey='';
+function landCoverHere(){
+  if(!window.LandCover || !LC || !G) return null;
+  if(LC.grid!==_gridStamp) return null;    // grid moved; this array is stale
+  let c; try{ c=map.getCenter(); }catch(e){ return null; }
+  const rc=gridRCAt(c.lat,c.lng); if(!rc) return null;
+  const key=rc.r+'/'+rc.c+'/'+LC.stamp;
+  if(key===_lcKey) return _lcHere;
+  // Average over a ~15-cell box: a thermal is fed by a patch of ground, not
+  // by the single 30 m pixel the pilot happens to be standing on.
+  const rad=7, codes=[];
+  for(let dr=-rad;dr<=rad;dr++)for(let dc=-rad;dc<=rad;dc++){
+    const r=rc.r+dr, c2=rc.c+dc;
+    if(r<0||c2<0||r>=G.h||c2>=G.w) continue;
+    codes.push(LC.arr[r*G.w+c2]);
+  }
+  _lcKey=key; _lcHere=LandCover.summarise(codes);
+  return _lcHere;
+}
+
 function bowenRatio(i){
-  if(!windCache) return 0.8;
-  const T=windCache.t2m&&Number.isFinite(windCache.t2m[i])?windCache.t2m[i]:null;
-  const Td=windCache.td2m&&Number.isFinite(windCache.td2m[i])?windCache.td2m[i]:null;
-  if(T==null||Td==null) return 0.8;                 // mixed temperate default
-  const dep=Math.max(0,T-Td);                       // dewpoint depression, K
-  return Math.max(0.25, Math.min(4.0, 0.25+dep*0.18));
+  // Airmass term: a dry airmass raises Bowen everywhere.
+  let air=0.8;
+  if(windCache){
+    const T=windCache.t2m&&Number.isFinite(windCache.t2m[i])?windCache.t2m[i]:null;
+    const Td=windCache.td2m&&Number.isFinite(windCache.td2m[i])?windCache.td2m[i]:null;
+    if(T!=null&&Td!=null) air=Math.max(0.25,Math.min(4.0,0.25+Math.max(0,T-Td)*0.18));
+  }
+  // Ground term: land cover is the dominant control on how net radiation
+  // splits between sensible and latent heat, and the airmass cannot see it.
+  // Irrigated crops evaporate the day away; chaparral and bare rock put it
+  // into the air. Geometric mean so neither term can run away on its own.
+  const lc=landCoverHere();
+  if(!lc) return air;
+  return Math.max(0.2, Math.min(6.0, Math.sqrt(air*lc.bowen)));
 }
 
 // Representative RC working height AGL. The thermal-day index is evaluated here
@@ -1735,6 +1863,9 @@ function computeBase(){
   computeWind();      // solve terrain flow for the current wind before scoring
   rescore();
   loadVegForG();      // async: refine thermal heating with ground cover, then re-score (cheap)
+  _gridStamp++;       // new terrain grid: any land cover held is now misaligned
+  LC=null; _lcKey='';
+  loadLandCover();    // async: NLCD classes -> Bowen ratio and trigger strength
 }
 
 // Light step: re-score from cached derivatives when wind / sun / month change
@@ -1887,8 +2018,9 @@ function rankSpots(){
     if(picked.length>=maxSpots+4)break;
   }
   // sort: clear first, then score; restricted sinks
-  const rankWeight={clear:0,caution:0.15,restricted:0.6};
-  picked.sort((a,b)=>(b.v-rankWeight[b.air.level])-(a.v-rankWeight[a.air.level]));
+  const rankWeight={clear:0,caution:0.15,restricted:0.6,unknown:0.12};
+  picked.forEach(c=>{ c.lp=launchPenalty(c.lat,c.lon); });
+  picked.sort((a,b)=>(b.v-rankWeight[b.air.level]-b.lp)-(a.v-rankWeight[a.air.level]-a.lp));
   drawSpots(picked.slice(0,maxSpots));
 }
 function compass(deg){const d=['N','NE','E','SE','S','SW','W','NW'];return d[Math.round(deg/45)%8];}
@@ -1965,6 +2097,18 @@ async function searchEpic(centerOverride){
   let tz=12, rng=tileRanges(tz); while(rng.n>48&&tz>9){tz--;rng=tileRanges(tz);}
   const {x0,x1,y0,y1}=rng, nx=x1-x0+1, ny=y1-y0+1, W=nx*256, H=ny*256;
   showStatus('Scanning '+radiusMi+' mi around '+center.name+'…');
+  // Load FAA airspace and launchable ground for the WHOLE search radius, not
+  // just the screen. Without this every candidate outside the current view
+  // comes back "not checked", and the search would happily rank a spot in a
+  // restricted area first.
+  const searchBox={west:b.getWest(),south:b.getSouth(),east:b.getEast(),north:b.getNorth()};
+  // Airspace BLOCKS the search: it is safety-critical and an ArcGIS query for
+  // a 25 mi box costs about a second. Launch ground does NOT block: the same
+  // box from Overpass is ~14 s and 9.5 MB, which would double the wait for a
+  // ranking refinement. It loads per-view instead, where it is actually read.
+  const context=window.Airspace?Airspace.loadFor(searchBox).catch(()=>{}):Promise.resolve();
+  if(window.Launch && (searchBox.east-searchBox.west)<0.4)
+    Launch.loadFor(searchBox).catch(()=>{});   // small radius only, in background
   const z=new Float32Array(W*H), jobs=[];
   for(let ty=y0;ty<=y1;ty++)for(let tx=x0;tx<=x1;tx++){
     jobs.push(loadElevTile(tz,tx,ty).then(el=>{const ox=(tx-x0)*256,oy=(ty-y0)*256;
@@ -1986,6 +2130,7 @@ async function searchEpic(centerOverride){
     const th=scoreDeriv(sa.slopeDeg,sa.aspectDeg,tpi[k],sun,WIND,'thermal');
     esc[k]=Math.max(slopePot, th*0.85);
   }
+  await context;   // airspace + launch ground for the whole radius, before ranking
   const win=Math.max(4,Math.round(Math.min(W,H)*0.02)), stp=Math.max(2,Math.round(win/2)), cands=[];
   for(let r=win;r<H-win;r+=stp)for(let c=win;c<W-win;c+=stp){
     const v=esc[r*W+c]; if(v<0.4) continue;
@@ -2014,8 +2159,9 @@ async function searchEpic(centerOverride){
   cands.sort((a,b)=>b.v-a.v);
   const dedupKm=Math.max(1.2,radiusKm/10), picked=[];
   for(const cd of cands){ if(picked.some(p=>haversine(p.lat,p.lon,cd.lat,cd.lon)<dedupKm))continue; picked.push(cd); if(picked.length>=16)break; }
-  const rw={clear:0,caution:0.1,restricted:0.5};
-  picked.sort((a,b)=>(b.v-rw[b.air.level])-(a.v-rw[a.air.level]));
+  const rw={clear:0,caution:0.1,restricted:0.5,unknown:0.1};
+  picked.forEach(c=>{ c.lp=launchPenalty(c.lat,c.lon); });
+  picked.sort((a,b)=>(b.v-rw[b.air.level]-b.lp)-(a.v-rw[a.air.level]-a.lp));
   hideStatus();
   drawEpic(picked.slice(0,10), center);
 }
@@ -2790,8 +2936,9 @@ function rankFromTiles(){
   cands.sort((a,b)=>b.v-a.v);
   const picked=[];
   for(const cd of cands){if(picked.some(p=>haversine(p.lat,p.lon,cd.lat,cd.lon)<0.4))continue;picked.push(cd);if(picked.length>=12)break;}
-  const rw={clear:0,caution:0.15,restricted:0.6};
-  picked.sort((a,b)=>(b.v-rw[b.air.level])-(a.v-rw[a.air.level]));
+  const rw={clear:0,caution:0.15,restricted:0.6,unknown:0.12};
+  picked.forEach(c=>{ c.lp=launchPenalty(c.lat,c.lon); });
+  picked.sort((a,b)=>(b.v-rw[b.air.level]-b.lp)-(a.v-rw[a.air.level]-a.lp));
   drawSpots(picked.slice(0,8));
 }
 function activateTiles(){
@@ -3000,7 +3147,7 @@ document.getElementById('radiusMi').onkeydown=e=>{if(e.key==='Enter')searchEpic(
 document.getElementById('zipInput').onkeydown=e=>{if(e.key==='Enter')searchEpic();};
 // auto-load terrain as the user pans/zooms (debounced)
 let moveTimer=null;
-map.on('moveend',()=>{ refreshAirspace(); });
+map.on('moveend',()=>{ refreshAirspace(); refreshLaunch(); });
 map.on('moveend',()=>{
   if(tileLayer)return;                                   // hosted-tile mode handles itself
   if(evalPoly)return;                                    // a drawn area is fixed; don't auto-refetch
@@ -3113,6 +3260,8 @@ document.getElementById('btnClearArea').onclick=clearArea;
 drawDial();setWind(270);
 updateSim();       // initial flight estimate
 refreshAirspace(); // pull real FAA airspace for the opening view
+refreshLaunch();   // and the ground you could actually launch from
+loadLandCover();   // NLCD classes to drive the Bowen ratio
 updateConditions();// thermal-forecast placeholder until live wind is on
 updateVerdict();   // flyable-now placeholder until live wind is on
 renderVersion();   // show app version + deployed commit

@@ -44,6 +44,43 @@
   function heading(deg) { return PTS[Math.round(deg / 45) % 8]; }
   function miles(m) { return m < 10 ? m.toFixed(1) : String(Math.round(m)); }
 
+  /** Where you can actually stand and throw. A thermal you cannot launch
+   *  into is not a flying site, and the app used to rank those first. */
+  function groundBand() {
+    if (typeof Launch === 'undefined' || typeof map === 'undefined') return '';
+    if (Launch.state() !== 'ready') return '';
+    var c; try { c = map.getCenter(); } catch (e) { return ''; }
+    var slope = (typeof slopeDegAt === 'function') ? slopeDegAt : null;
+    var best = Launch.nearest(c.lat, c.lng, slope, 1600);
+
+    // What the ground is made of, which drives the thermal as much as the sun.
+    var cover = '';
+    if (typeof landCoverHere === 'function') {
+      var lc = landCoverHere();
+      if (lc && lc.dominant) {
+        var strength = lc.trigger >= 0.8 ? 'strong trigger'
+                     : lc.trigger >= 0.6 ? 'fair trigger'
+                     : lc.trigger >= 0.35 ? 'weak trigger' : 'poor trigger';
+        cover = '<span class="bc-gr-cover">' + esc(lc.dominant) + ' \u00b7 ' + strength + '</span>';
+      }
+    }
+
+    if (!best) {
+      return cover
+        ? '<div class="bc-ground"><span class="bc-gr-ico">\u2691</span><span class="bc-gr-txt">'
+          + 'no open ground mapped within 1 mi' + ' \u00b7 ' + cover + '</span></div>'
+        : '';
+    }
+    var where = best.distanceM < 40 ? 'you\u2019re standing on it'
+              : best.distanceM < 1000 ? Math.round(best.distanceM) + ' m away'
+              : (best.distanceM / 1609).toFixed(1) + ' mi away';
+    var what = best.name ? esc(best.name) : esc(best.surface);
+    var rough = best.flat < 0.5 ? ' \u00b7 sloping ground' : '';
+    return '<div class="bc-ground"><span class="bc-gr-ico">\u2691</span><span class="bc-gr-txt">'
+      + 'Launch from <b>' + what + '</b> \u00b7 ' + where + rough
+      + (cover ? ' \u00b7 ' + cover : '') + '</span></div>';
+  }
+
   /** Airspace, on the card face. A pilot standing somewhere restricted must
    *  not have to open a menu to find that out, and must never be told the air
    *  is clear when nothing has actually been checked. */
@@ -286,7 +323,7 @@
             : 'for a real forecast at this spot') + '</div>' + airspaceBand() + gold();
       cls = 'bc';
     } else {
-      html = headline(d) + airspaceBand() + gold() + (expanded ? '<div class="bc-detail">' + detail(d) + '</div>' : '');
+      html = headline(d) + airspaceBand() + groundBand() + gold() + (expanded ? '<div class="bc-detail">' + detail(d) + '</div>' : '');
       cls = 'bc' + (expanded ? ' bc-open' : '');
     }
     list.forEach(function (el) { el.className = cls; el.innerHTML = html; });
