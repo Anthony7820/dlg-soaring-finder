@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src https://xascgdvviwghsimdvhpz.supabase.co; base-uri 'none'; form-action 'none'"/>
+<meta name="referrer" content="strict-origin"/>
+<meta name="theme-color" content="#0a1420"/>
+<title>Lift Club</title>
+<meta name="description" content="Throw it. Find lift. Stay up longest. A private leaderboard for you and the friends you fly with."/>
+<meta property="og:title" content="Lift Club"/>
+<meta property="og:description" content="Throw it. Find lift. Stay up longest. Invite only."/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;1,800&family=Barlow:wght@400;500;600;700&display=swap"/>
+<link rel="stylesheet" href="club.css"/>
+<script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js" integrity="sha384-8iyj9fdzaHyaEbnrpV+/XO7DfQDpyCLUCXjvf8ZUSCdo2V6Tl2aFEkgp+PKsaN+p" crossorigin="anonymous"></script>
+<script defer src="club.js"></script>
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="club.html">Lift Club</a>
+  <nav><a href="./">Find lift</a><button id="signOut" class="link" hidden>Sign out</button></nav>
+</header>
+<main id="app" aria-live="polite"><p class="loading">Loading</p></main>
+<div id="toast" role="status" hidden></div>
+<noscript><p class="loading">Lift Club needs JavaScript turned on.</p></noscript>
+</body>
+</html>

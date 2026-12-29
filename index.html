@@ -24,6 +24,8 @@
     --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
   }
   *{box-sizing:border-box}
+  .clublink{display:block;margin:0 0 16px;padding:12px 15px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel2);color:var(--text);text-decoration:none;font-size:14px}
+  .clublink:hover{border-color:var(--accent)} .clublink span{display:block;margin-top:2px;font-size:12px;color:var(--muted)}
   html,body{margin:0;height:100%;font-family:'Inter',-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
   #app{display:flex;height:100vh;overflow:hidden}
   #side{
@@ -434,6 +436,7 @@
     </header>
     <div class="scroll">
       <div id="verdict" class="verdict v-idle"></div>
+      <a href="club" class="clublink"><b>Lift Club</b><span>Private leaderboards for you and your friends</span></a>
       <div class="group">
         <h2><span class="step">1</span> Terrain</h2>
         <div style="display:flex;gap:6px;margin-bottom:8px">
@@ -1659,7 +1662,7 @@ window.saveFlight=saveFlight; window.cancelLogFlight=cancelLogFlight; window.del
 // (protected by row-level-security policies — see SUPABASE_SCHEMA.sql).
 const SUPA_URL='https://xascgdvviwghsimdvhpz.supabase.co', SUPA_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inhhc2NnZHZ2aXdnaHNpbWR2aHB6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE3OTU5OTAsImV4cCI6MjA5NzM3MTk5MH0.LO9PggjvhA226sDh8r4nSVrSmR6_7W6IB2J5-Yvjiro';
 // version — APP_COMMIT is replaced with the deployed git SHA by the Netlify build step
-const APP_VERSION='v2.0.1', APP_COMMIT='3cc39ce';
+const APP_VERSION='v2.1', APP_COMMIT='3cc39ce';
 function renderVersion(){ const el=document.getElementById('appver'); if(!el)return;
   const has=/^[0-9a-f]{7,40}$/i.test(APP_COMMIT), short=has?APP_COMMIT.slice(0,7):'dev';
   el.innerHTML='DLG Finder <b>'+APP_VERSION+'</b> · '+(has?'<a href="https://github.com/Anthony7820/dlg-soaring-finder/commit/'+APP_COMMIT+'" target="_blank" rel="noopener">'+short+'</a>':short);
