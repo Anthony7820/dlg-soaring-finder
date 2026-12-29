@@ -2,13 +2,20 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
 <title>DLG Thermal &amp; Slope Finder — Oceanside (92057)</title>
 <!-- Neither page declared an icon, so every load 404'd on /favicon.ico. The
      glider-and-thermal mark is generic to the app, not Lift Club specific. -->
 <link rel="icon" type="image/svg+xml" href="club-icon.svg"/>
 <link rel="apple-touch-icon" href="club-icon.png"/>
 <meta name="theme-color" content="#0a1420"/>
+<link rel="manifest" href="manifest.webmanifest"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<!-- iOS still reads the apple-prefixed form; "black-translucent" lets the map
+     run under the status bar, which is why the layout uses safe-area insets. -->
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="apple-mobile-web-app-title" content="Soar Finder"/>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -17,6 +24,7 @@
 <script src="https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.11.0/proj4.js"></script>
 <script src="physics.js"></script>
+<script src="airspace.js"></script>
 <script src="brief.js"></script>
 <style>
   :root{
@@ -97,6 +105,16 @@
   .bc-g-dir{flex:none;font-size:12px;font-weight:750;color:#1d1603;background:#ffd66b;
             border-radius:8px;padding:7px 11px;white-space:nowrap}
   .bc-g-dir:active{background:#f0c457}
+  /* Airspace sits above the where-to-go band: a restricted area is the one
+     thing that overrides everything else on this card. */
+  .bc-air{display:flex;align-items:flex-start;gap:8px;margin-top:9px;padding:8px 10px;
+          border-radius:10px;font-size:12.5px;line-height:1.35}
+  .bc-air-bad{background:rgba(239,94,107,.17);border:1px solid rgba(239,94,107,.42);color:#ffc9ce}
+  .bc-air-warn{background:rgba(242,177,52,.13);border:1px solid rgba(242,177,52,.34);color:#ffdfa4}
+  .bc-air-ok{background:rgba(103,212,154,.08);border:1px solid rgba(103,212,154,.20);color:#9fd9bb;font-size:11.5px}
+  .bc-a-ico{flex:none;font-size:13px;line-height:1.3}
+  .bc-a-txt{flex:1;min-width:0}
+  .bc-a-dim{opacity:.72}
   .bc-g-busy{opacity:.8;cursor:default}
   .bc-g-busy .bc-g-ico{animation:bcspin 1.1s linear infinite;display:inline-block}
   @keyframes bcspin{to{transform:rotate(360deg)}}
@@ -845,6 +863,26 @@ AIRPORTS.forEach(a=>{
   L.circle([a.lat,a.lon],{radius:a.hard*1000,color:'#ef5e6b',weight:1,fillColor:'#ef5e6b',fillOpacity:.10,interactive:false}).addTo(airLayer);
 });
 
+// Draw the real FAA geometry over the map. Its own layer group so the
+// hardcoded Pendleton/airport shapes above stay as a visible sanity net.
+const faaLayer = L.layerGroup().addTo(map);
+function drawAirspace(){
+  faaLayer.clearLayers();
+  if(!window.Airspace || Airspace.state()!=='ready') return;
+  const TONE={restricted:'#ef5e6b', caution:'#f2b134'};
+  (Airspace.featuresForDraw ? Airspace.featuresForDraw() : []).forEach(f=>{
+    const col=TONE[f.level]||'#8a93a0';
+    if(f.point){
+      L.circle([f.point.lat,f.point.lon],{radius:5556,color:col,weight:1,fill:false,dashArray:'4 4',interactive:false}).addTo(faaLayer);
+      return;
+    }
+    f.rings.forEach(ring=>{
+      L.polygon(ring.map(pt=>[pt[1],pt[0]]),
+        {color:col,weight:1,fillColor:col,fillOpacity:f.level==='restricted'?0.13:0.07,interactive:false}).addTo(faaLayer);
+    });
+  });
+}
+
 function haversine(aLat,aLon,bLat,bLon){
   const R=6371,r=Math.PI/180;
   const dLat=(bLat-aLat)*r,dLon=(bLon-aLon)*r;
@@ -861,15 +899,42 @@ function pointInPoly(lat,lon,poly){
   return inside;
 }
 // Returns {level:'clear'|'caution'|'restricted', reason}
+// Real FAA airspace when it has loaded, falling back to the three hardcoded
+// airports ONLY as a local sanity net -- and never to the word "clear", which
+// this function used to return for the entire planet outside three circles
+// near Oceanside.
 function airspaceStatus(lat,lon){
+  if(window.Airspace && Airspace.state()==='ready'){
+    const r=Airspace.at(lat,lon);
+    // The local Pendleton polygon still runs: it costs nothing and catches the
+    // case where the FAA query returned fewer features than expected.
+    if(r.level!=='restricted' && pointInPoly(lat,lon,PENDLETON))
+      return {level:'restricted',reason:'Inside Camp Pendleton (military)',ceilingFt:r.ceilingFt};
+    return r;
+  }
   if(pointInPoly(lat,lon,PENDLETON)) return {level:'restricted',reason:'Inside Camp Pendleton (military)'};
-  let worst={level:'clear',reason:'No major restriction known — still verify B4UFLY'};
   for(const a of AIRPORTS){
     const d=haversine(lat,lon,a.lat,a.lon);
     if(d<=a.hard) return {level:'restricted',reason:'≤'+a.hard+' km from '+a.name};
-    if(d<=a.caution && worst.level!=='restricted') worst={level:'caution',reason:(d.toFixed(1))+' km from '+a.name+' — LAANC/ceiling check'};
   }
-  return worst;
+  // Not "clear": we have not checked. Saying clear here is the bug this fixes.
+  return {level:'unknown',reason:(window.Airspace?'FAA airspace still loading':'FAA airspace unavailable')+' — verify on B4UFLY',ceilingFt:null};
+}
+
+// Pull FAA airspace for whatever the map is showing, then re-rank so the
+// rankings reflect it. Debounced; the module itself skips a refetch when the
+// new view is already inside what it holds.
+let _airTimer=null;
+function refreshAirspace(){
+  if(!window.Airspace) return;
+  clearTimeout(_airTimer);
+  _airTimer=setTimeout(()=>{
+    const b=map.getBounds();
+    Airspace.loadFor({west:b.getWest(),south:b.getSouth(),east:b.getEast(),north:b.getNorth()})
+      .then(()=>{ drawAirspace(); if(A) rankSpots(); updateConditions();
+                  if(window.Brief) Brief.render(); })
+      .catch(()=>{});
+  },400);
 }
 
 // ============================ SOLAR + TERRAIN MATH ============================
@@ -2854,7 +2919,7 @@ map.on('moveend',()=>{
       // valley to ridge. The flight estimate samples lift at the point you are
       // over, so it has to recompute on every pan or it keeps reporting the
       // spot you just left.
-      updateVerdict(); updateConditions(); updateSim();
+      updateVerdict(); updateConditions(); updateSim(); refreshAirspace();
       return;
     }
     try{ await refreshLiveWind(); updateWindLabel(); onWindChanged(); }catch(e){}
@@ -2935,6 +3000,7 @@ document.getElementById('radiusMi').onkeydown=e=>{if(e.key==='Enter')searchEpic(
 document.getElementById('zipInput').onkeydown=e=>{if(e.key==='Enter')searchEpic();};
 // auto-load terrain as the user pans/zooms (debounced)
 let moveTimer=null;
+map.on('moveend',()=>{ refreshAirspace(); });
 map.on('moveend',()=>{
   if(tileLayer)return;                                   // hosted-tile mode handles itself
   if(evalPoly)return;                                    // a drawn area is fixed; don't auto-refetch
@@ -3046,6 +3112,7 @@ document.getElementById('btnClearArea').onclick=clearArea;
   hour_.value=hr; document.getElementById('hrLbl').textContent=(hr<10?'0':'')+hr+':00';})();
 drawDial();setWind(270);
 updateSim();       // initial flight estimate
+refreshAirspace(); // pull real FAA airspace for the opening view
 updateConditions();// thermal-forecast placeholder until live wind is on
 updateVerdict();   // flyable-now placeholder until live wind is on
 renderVersion();   // show app version + deployed commit
@@ -3058,6 +3125,27 @@ fetchTerrain();
 if(document.getElementById('liveWind').checked){ try{ document.getElementById('liveWind').dispatchEvent(new Event('change')); }catch(e){} }
 // on phones, locate the pilot by default (silent — no popup if denied)
 if(window.innerWidth<=760){ try{ locateOnce(null,true); }catch(e){} }
+</script>
+<script>
+// Service worker: offline shell + tile cache. Registered after load so it
+// never competes with the first paint or the first forecast fetch.
+if ('serviceWorker' in navigator) {
+  addEventListener('load', function () {
+    // The worker calls skipWaiting() on install and claim() on activate, so a
+    // new version takes over as soon as it is fetched. Reload once when that
+    // happens, or the pilot keeps looking at the old shell after a fix ships.
+    var hadController = !!navigator.serviceWorker.controller;
+    var refreshing = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      // On a first-ever visit there was no controller and claim() fires too;
+      // reloading there would bounce the page for no reason.
+      if (!hadController || refreshing) return;
+      refreshing = true; location.reload();
+    });
+    navigator.serviceWorker.register('sw.js')
+      .catch(function () { /* no worker: the app still works, just not offline */ });
+  });
+}
 </script>
 </body>
 </html>

@@ -1,0 +1,17 @@
+{
+  "name": "DLG Thermal & Slope Finder",
+  "short_name": "Soar Finder",
+  "description": "Where the lift is, for the glider you actually fly.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0a1420",
+  "theme_color": "#0a1420",
+  "orientation": "any",
+  "categories": ["sports", "weather", "navigation"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

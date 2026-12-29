@@ -44,6 +44,31 @@
   function heading(deg) { return PTS[Math.round(deg / 45) % 8]; }
   function miles(m) { return m < 10 ? m.toFixed(1) : String(Math.round(m)); }
 
+  /** Airspace, on the card face. A pilot standing somewhere restricted must
+   *  not have to open a menu to find that out, and must never be told the air
+   *  is clear when nothing has actually been checked. */
+  function airspaceBand() {
+    if (typeof Airspace === 'undefined' || typeof map === 'undefined') return '';
+    var c;
+    try { c = map.getCenter(); } catch (e) { return ''; }
+    var r = Airspace.at(c.lat, c.lng);
+
+    if (r.level === 'restricted')
+      return '<div class="bc-air bc-air-bad"><span class="bc-a-ico">\u26D4</span>'
+        + '<span class="bc-a-txt"><b>Do not fly here.</b> ' + esc(r.reason) + '</span></div>';
+    if (r.level === 'caution')
+      return '<div class="bc-air bc-air-warn"><span class="bc-a-ico">\u26A0</span>'
+        + '<span class="bc-a-txt">' + esc(r.reason) + '</span></div>';
+    if (r.level === 'unknown')
+      return '<div class="bc-air bc-air-warn"><span class="bc-a-ico">?</span>'
+        + '<span class="bc-a-txt">' + esc(r.reason) + '</span></div>';
+    // Clear, but say what "clear" does and does not mean.
+    return '<div class="bc-air bc-air-ok"><span class="bc-a-ico">\u2713</span>'
+      + '<span class="bc-a-txt">FAA airspace clear'
+      + (r.ceilingFt != null ? ' \u00b7 LAANC ceiling ' + r.ceilingFt + ' ft' : '')
+      + ' \u00b7 <span class="bc-a-dim">dynamic TFRs not checked</span></span></div>';
+  }
+
   /** The pot of gold: best ground near you, measured from your GPS if we have
    *  it. Rendered on the card face, never behind the tap-to-expand -- the
    *  whole complaint was having to pan the map and read pins to find it. */
@@ -258,10 +283,10 @@
         + '<span class="bc-word" style="color:#8a93a0">Turn on live wind</span></div>'
         + '<div class="bc-sub">' + (lwOff
             ? 'manual wind is set \u2014 no forecast to solve from'
-            : 'for a real forecast at this spot') + '</div>' + gold();
+            : 'for a real forecast at this spot') + '</div>' + airspaceBand() + gold();
       cls = 'bc';
     } else {
-      html = headline(d) + gold() + (expanded ? '<div class="bc-detail">' + detail(d) + '</div>' : '');
+      html = headline(d) + airspaceBand() + gold() + (expanded ? '<div class="bc-detail">' + detail(d) + '</div>' : '');
       cls = 'bc' + (expanded ? ' bc-open' : '');
     }
     list.forEach(function (el) { el.className = cls; el.innerHTML = html; });
