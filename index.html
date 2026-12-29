@@ -1320,7 +1320,7 @@ function thermalPhysicsHtml(i){
   // only carries what depends on the AIRCRAFT.
   let h='';
   if(t && !t.capped){
-    h+='<div class="sim-line"><span>Thermal size</span><b>'+Math.round(t.coreRadius)+' m core · '
+    h+='<div class="sim-line"><span>Thermal radius</span><b>'+Math.round(t.coreRadius)+' m core · '
       +Math.round(t.radius)+' m outer</b></div>';
   }
   if(c){
@@ -1336,8 +1336,8 @@ function thermalPhysicsHtml(i){
     // actually means instead of printing a five-digit number.
     if(c.climb<=0.10)
       h+='<div class="sim-hint" style="margin:3px 0;color:#f5b942">⚠ This aircraft needs a '
-        +Math.round(c.radius)+' m circle but the thermal is only '+Math.round(t.radius)
-        +' m across — it can\'t stay in the core. A lighter, slower model would climb here.</div>';
+        +Math.round(c.radius)+' m radius circle and the thermal radius is only '+Math.round(t.radius)
+        +' m — it can\'t stay in the core. A lighter, slower model would climb here.</div>';
     else if(r.driftPer100m!=null)
       h+='<div class="sim-line"><span>Downwind drift per 100 m</span><b>'
         +(r.driftPer100m>2000?'&gt;2 km':Math.round(r.driftPer100m)+' m')+'</b></div>';

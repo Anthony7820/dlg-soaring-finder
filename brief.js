@@ -115,8 +115,12 @@
     if (t && !t.capped) {
       h += row('Core updraft at ' + Math.round(p.heightAgl) + ' m', fmt(t.peakUpdraft, 2) + ' m/s',
                'Allen (2006) profile at this height.');
-      h += row('Thermal size', Math.round(t.coreRadius) + ' m core · ' + Math.round(t.radius) + ' m across',
-               'Grows with height; the core is the flat-topped middle.');
+      // Both are RADII. Allen's r1/r2 are radii -- his 10 m floor on r2 is the
+      // "20 m minimum diameter" quoted in the paper -- so they must be labelled
+      // as such and stay directly comparable to the circling radius below.
+      h += row('Thermal radius', Math.round(t.coreRadius) + ' m core · ' + Math.round(t.radius) + ' m outer',
+               'Grows with height; the core is the flat-topped middle. About '
+               + Math.round(t.radius * 2) + ' m wide in all.');
       if (t.environmentSink < -0.01)
         h += row('Sink between thermals', fmt(t.environmentSink, 2) + ' m/s',
                  'The air going down to balance what goes up.');
