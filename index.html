@@ -687,6 +687,8 @@ function wxRef(){
   try{ const c=map.getCenter(); return [c.lat, c.lng]; }catch(e){ return [CENTER[0], CENTER[1]]; }
 }
 // LIVE map-center coords for display labels — tracks every pan (unlike the cached forecast point)
+// escape text from outside the app (community flights, user input, geocoder) before it goes into HTML
+function esc(v){ return String(v==null?'':v).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
 function centerLabel(){ try{ const c=map.getCenter(); return c.lat.toFixed(3)+', '+c.lng.toFixed(3); }catch(e){ return '—'; } }
 
 // ============================ AIRCRAFT PROFILES ============================
@@ -1173,7 +1175,7 @@ function updateVerdict(){
   const start=nearestHourIndex(windCache.time), N=Math.min(12, windCache.time.length-start);
   const cells=[]; const sc=[];
   for(let k=0;k<N;k++){ const i=start+k; const s=flyHour(i); sc.push(s);
-    cells.push({hr:(+(windCache.time[i]||'').slice(11,13))||0, s:s}); }
+    cells.push({hr:(+(windCache.time[i]||'').slice(11,13))||0, day:(windCache.time[i]||'').slice(0,10), s:s}); }
   const now=sc[0]||0;
   let bestRun=null, run=null;
   for(let k=0;k<N;k++){ if(sc[k]>=0.7){ run=run||{a:k,b:k}; run.b=k; } else { if(run&&(!bestRun||(run.b-run.a)>(bestRun.b-bestRun.a)))bestRun=run; run=null; } }
@@ -1181,8 +1183,8 @@ function updateVerdict(){
   const level = now>=0.7?'good':now>=0.35?'ok':'poor';
   const head = level==='good'?'Flyable now 🟢':level==='ok'?'Marginal 🟡':'Tough right now 🔴';
   let sub;
-  if(bestRun){ sub='Best DLG window today: <b>'+pad2(cells[bestRun.a].hr)+':00–'+pad2((cells[bestRun.b].hr+1)%24)+':00</b>'; }
-  else { sub = sc.some(s=>s>=0.35)?'Marginal at best for the next '+N+' h':'Too windy or dark — not great today'; }
+  if(bestRun){ sub='Best DLG window '+(cells[bestRun.a].day===cells[0].day?'today':'tomorrow')+': <b>'+pad2(cells[bestRun.a].hr)+':00–'+pad2((cells[bestRun.b].hr+1)%24)+':00</b>'; }
+  else { sub = sc.some(s=>s>=0.35)?'Marginal at best for the next '+N+' h':'Too windy or dark for the next '+N+' h'; }
   const loc = centerLabel();
   box.className='verdict v-'+level;
   box.innerHTML='<div class="v-head">'+head+'</div><div class="v-sub">'+sub+'</div>'
@@ -1529,7 +1531,7 @@ async function searchEpic(centerOverride){
 function drawEpic(top, center){
   epicMarkers.clearLayers();
   epicCenterMarker=L.marker([center.lat,center.lon],{icon:L.divIcon({className:'',html:'<div class="home-marker">⌖</div>',iconSize:[22,22],iconAnchor:[11,11]})})
-    .addTo(epicMarkers).bindPopup('Search center · '+center.name);
+    .addTo(epicMarkers).bindPopup('Search center · '+esc(center.name));
   const host=document.getElementById('epicSpots');
   if(!top.length){host.innerHTML='<div class="legend">No standout spots in that radius — try a larger search.</div>';return;}
   host.innerHTML='';
@@ -1538,13 +1540,13 @@ function drawEpic(top, center){
     const n=i+1; pts.push([s.lat,s.lon]);
     const marker=L.marker([s.lat,s.lon],{icon:L.divIcon({className:'',html:'<div class="star-marker">★<span class="sn">'+n+'</span></div>',iconSize:[26,26],iconAnchor:[13,13]})})
       .addTo(epicMarkers)
-      .bindPopup('<b>★ Epic #'+n+'</b> — '+(s.v*100|0)+'/100<br>'+s.why+'<br>Elevation '+s.elevM.toFixed(0)+' m · '+s.distMi.toFixed(1)+' mi from '+center.name+'<br>Airspace: <b>'+s.air.level+'</b> — '+s.air.reason+'<br>'+s.lat.toFixed(4)+', '+s.lon.toFixed(4));
+      .bindPopup('<b>★ Epic #'+n+'</b> — '+(s.v*100|0)+'/100<br>'+s.why+'<br>Elevation '+s.elevM.toFixed(0)+' m · '+s.distMi.toFixed(1)+' mi from '+esc(center.name)+'<br>Airspace: <b>'+s.air.level+'</b> — '+s.air.reason+'<br>'+s.lat.toFixed(4)+', '+s.lon.toFixed(4));
     const sbadge=()=>marker._icon&&marker._icon.querySelector('.star-marker');
     const div=document.createElement('div');div.className='spot';
     div.innerHTML='<div class="shead"><span class="rank" style="background:linear-gradient(180deg,#ffd66b,#f5b942);color:#3a2a00">★</span>'
       +'<span class="ttl">'+(s.isSlope?'Slope spot':'Thermal spot')+' '+n+'</span>'
       +'<span class="score"><span class="num">'+(s.v*100|0)+'</span><span class="den">/100</span></span></div>'
-      +'<div class="meta"><b>'+s.distMi.toFixed(1)+' mi</b> from '+center.name
+      +'<div class="meta"><b>'+s.distMi.toFixed(1)+' mi</b> from '+esc(center.name)
       +' <span class="tag '+(s.isSlope?'slope':'thermal')+'">'+(s.isSlope?'SLOPE':'THERMAL')+'</span>'
       +'<span class="tag '+s.air.level+'">'+s.air.level+'</span>'
       +'<span class="reason">'+s.why+'</span>'
@@ -1585,8 +1587,8 @@ function flightFormHtml(lat,lon){
     +'<div class="ff-row" style="flex:1"><label>Max time (min)</label><input id="ffTime" class="ff-input" type="number" min="0" step="0.5" inputmode="decimal" placeholder="e.g. 4.5"></div></div>'
     +'<div class="ff-row"><label>Date</label><input id="ffDate" class="ff-input" type="date" value="'+today+'"></div>'
     +'<div class="ff-row"><label>Notes</label><input id="ffNotes" class="ff-input" placeholder="conditions, lift, gear…"></div>'
-    +'<details style="margin-bottom:6px"><summary style="font-size:11px;color:var(--muted);cursor:pointer">Pilot <b>'+(pilot||'(set name)')+'</b> · DLG — edit</summary>'
-      +'<div class="ff-row" style="margin-top:6px"><label>Pilot / handle</label><input id="ffPilot" class="ff-input" value="'+pilot+'" placeholder="your name"></div>'
+    +'<details style="margin-bottom:6px"><summary style="font-size:11px;color:var(--muted);cursor:pointer">Pilot <b>'+(esc(pilot)||'(set name)')+'</b> · DLG — edit</summary>'
+      +'<div class="ff-row" style="margin-top:6px"><label>Pilot / handle</label><input id="ffPilot" class="ff-input" value="'+esc(pilot)+'" placeholder="your name"></div>'
       +'<div class="ff-row"><label>Aircraft</label><input id="ffAircraft" class="ff-input" value="DLG"></div></details>'
     +'<div style="display:flex;gap:6px;margin-top:2px">'
     +'<button class="ff-btn ff-save" onclick="saveFlight('+lat.toFixed(6)+','+lon.toFixed(6)+')">Save flight</button>'
@@ -1616,19 +1618,19 @@ function renderFlights(){
   a.forEach(f=>{
     const m=L.marker([f.lat,f.lon],{icon:L.divIcon({className:'',html:'<div class="flight-marker">✈</div>',iconSize:[24,24],iconAnchor:[12,12]})})
       .addTo(flightMarkers)
-      .bindPopup('<b>✈ '+(f.date||'')+'</b> · '+(f.aircraft||'DLG')+'<br>'
-        +(f.maxAltFt!=null?('Max alt <b>'+f.maxAltFt+' ft</b><br>'):'')
-        +(f.maxTimeMin!=null?('Max time <b>'+f.maxTimeMin+' min</b><br>'):'')
-        +(f.notes?('“'+f.notes+'”<br>'):'')+f.lat.toFixed(4)+', '+f.lon.toFixed(4));
+      .bindPopup('<b>✈ '+esc(f.date)+'</b> · '+esc(f.aircraft||'DLG')+'<br>'
+        +(f.maxAltFt!=null?('Max alt <b>'+esc(f.maxAltFt)+' ft</b><br>'):'')
+        +(f.maxTimeMin!=null?('Max time <b>'+esc(f.maxTimeMin)+' min</b><br>'):'')
+        +(f.notes?('“'+esc(f.notes)+'”<br>'):'')+f.lat.toFixed(4)+', '+f.lon.toFixed(4));
     flightMarkerById[f.id]=m;
     const div=document.createElement('div'); div.className='spot';
     div.innerHTML='<div class="shead"><span class="rank" style="background:linear-gradient(180deg,#2fd49a,#16a37b);color:#04211a">✈</span>'
-      +'<span class="ttl">'+(f.date||'flight')+'</span>'
-      +'<button class="flog-del" title="Delete" onclick="event.stopPropagation();deleteFlight('+f.id+')">✕</button></div>'
-      +'<div class="meta">'+(f.aircraft||'DLG')
-      +(f.maxAltFt!=null?(' · <b>'+f.maxAltFt+' ft</b>'):'')
-      +(f.maxTimeMin!=null?(' · <b>'+f.maxTimeMin+' min</b>'):'')
-      +(f.notes?('<span class="reason">'+f.notes+'</span>'):'')+'</div>';
+      +'<span class="ttl">'+esc(f.date||'flight')+'</span>'
+      +'<button class="flog-del" title="Delete" onclick="event.stopPropagation();deleteFlight('+Number(f.id)+')">✕</button></div>'
+      +'<div class="meta">'+esc(f.aircraft||'DLG')
+      +(f.maxAltFt!=null?(' · <b>'+esc(f.maxAltFt)+' ft</b>'):'')
+      +(f.maxTimeMin!=null?(' · <b>'+esc(f.maxTimeMin)+' min</b>'):'')
+      +(f.notes?('<span class="reason">'+esc(f.notes)+'</span>'):'')+'</div>';
     div.onmouseenter=()=>flightHover(f.id,true);
     div.onmouseleave=()=>flightHover(f.id,false);
     div.onclick=()=>{ closeSide(); map.setView([f.lat,f.lon],15); m.openPopup(); };
@@ -1657,7 +1659,7 @@ window.saveFlight=saveFlight; window.cancelLogFlight=cancelLogFlight; window.del
 // (protected by row-level-security policies — see SUPABASE_SCHEMA.sql).
 const SUPA_URL='https://xascgdvviwghsimdvhpz.supabase.co', SUPA_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inhhc2NnZHZ2aXdnaHNpbWR2aHB6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE3OTU5OTAsImV4cCI6MjA5NzM3MTk5MH0.LO9PggjvhA226sDh8r4nSVrSmR6_7W6IB2J5-Yvjiro';
 // version — APP_COMMIT is replaced with the deployed git SHA by the Netlify build step
-const APP_VERSION='v2.0', APP_COMMIT='d3df6a8';
+const APP_VERSION='v2.0.1', APP_COMMIT='d3df6a8';
 function renderVersion(){ const el=document.getElementById('appver'); if(!el)return;
   const has=/^[0-9a-f]{7,40}$/i.test(APP_COMMIT), short=has?APP_COMMIT.slice(0,7):'dev';
   el.innerHTML='DLG Finder <b>'+APP_VERSION+'</b> · '+(has?'<a href="https://github.com/Anthony7820/dlg-soaring-finder/commit/'+APP_COMMIT+'" target="_blank" rel="noopener">'+short+'</a>':short);
@@ -1788,14 +1790,14 @@ function renderLeaderboard(){
     const key='lb'+i, n=i+1;
     if(showPins){
       const m=L.marker([r.lat,r.lon],{icon:L.divIcon({className:'',html:'<div class="lb-marker">'+n+'</div>',iconSize:[24,24],iconAnchor:[12,12]}),zIndexOffset:300})
-        .addTo(lbMarkers).bindPopup('<b>#'+n+' · '+(r.who||'anon')+'</b><br>'+r.val+'<br>'+r.sub);
+        .addTo(lbMarkers).bindPopup('<b>#'+n+' · '+esc(r.who||'anon')+'</b><br>'+esc(r.val)+'<br>'+esc(r.sub));
       lbMarkerById[key]=m;
     }
     const d=document.createElement('div'); d.className='lb-row'+(r.hidden?' lb-hidden':'');
-    let h='<span class="lb-rank">'+n+'</span><span class="lb-who">'+(r.who||'anon')+(r.hidden?' (hidden)':'')+'</span><span class="lb-val">'+r.val+'</span>';
+    let h='<span class="lb-rank">'+n+'</span><span class="lb-who">'+esc(r.who||'anon')+(r.hidden?' (hidden)':'')+'</span><span class="lb-val">'+esc(r.val)+'</span>';
     if(owner && r.id!=null){
-      h+='<button class="lb-mod" title="'+(r.hidden?'Unhide':'Hide')+'" onclick="event.stopPropagation();adminHide('+r.id+','+(r.hidden?'false':'true')+')">'+(r.hidden?'👁':'🚫')+'</button>'
-        +'<button class="lb-mod lb-del" title="Delete" onclick="event.stopPropagation();adminDelete('+r.id+')">✕</button>';
+      h+='<button class="lb-mod" title="'+(r.hidden?'Unhide':'Hide')+'" onclick="event.stopPropagation();adminHide('+Number(r.id)+','+(r.hidden?'false':'true')+')">'+(r.hidden?'👁':'🚫')+'</button>'
+        +'<button class="lb-mod lb-del" title="Delete" onclick="event.stopPropagation();adminDelete('+Number(r.id)+')">✕</button>';
     }
     d.innerHTML=h; d.title=r.sub;
     d.onmouseenter=()=>lbHover(key,true);
