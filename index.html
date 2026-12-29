@@ -1057,13 +1057,51 @@ function updateSim(){
   updateConditions();
 }
 // ============================ "IS IT A THERMAL DAY?" ============================
-// One physically-grounded scalar (0..1) for how well dry thermals work at forecast hour i,
-// over the map-view location. Two NECESSARY ingredients, multiplied:
-//   heatF  = active surface heating = sin(sun elevation) × (1 − low-cloud fraction)
-//   blGate = a working mixing layer  = boundary-layer (mixing) depth ramped 250 m → 1500 m
-// A shallow marine/inversion layer caps thermals no matter how sunny; no sun = no thermals even
-// if the layer is deep. If BL height is unavailable we fall back to heating only (no fabricated
-// gate). This same scalar drives the strength label, the map dimming, and the "throw window".
+// One scalar (0..1) for how well thermals work at forecast hour i over the map-view
+// location. It drives the strength label, the map dimming, and the "throw window".
+//
+// TWO PATHS, best first:
+//
+//  1. PHYSICS (when forecast solar radiation AND mixing depth are both present):
+//     the index is the Allen-model core updraft at working height, run through
+//     updraftIndex() below. This is a real m/s figure, not a proxy, and it folds in
+//     mixing depth correctly through the model's own z/z_i structure.
+//
+//  2. PROXY (when radiation is missing): the original heuristic, unchanged --
+//       heatF  = sin(sun elevation) × (1 − low-cloud fraction)
+//       blGate = mixing depth ramped 250 m → 1500 m
+//     with its deliberate cap when depth is unknown.
+//
+// WHY THIS CHANGED: the proxy's 250→1500 m depth ramp is calibrated for full-size
+// cross-country soaring, where a shallow layer really does end the day. A model
+// glider worked at 75 m AGL only needs the bottom of the layer. Under a 705 m
+// coastal marine layer the proxy scored 19% ("Weak — marginal all day") on a day
+// the physics puts at a 1.87 m/s core and 240 fpm of climb for a DLG. The proxy was
+// wrong for this app's aircraft, and it was wrong in the direction that tells you to
+// stay home. The index is still aircraft-INDEPENDENT -- it rates the air, not your
+// plane, so the map keeps ranking places rather than re-ranking them per airframe.
+// The per-aircraft climb lives in the readout below.
+// Core updraft (m/s) -> the same 0..1 scale the labels and map colours already use.
+// Piecewise-linear through explicit anchors rather than a fitted curve, so every
+// label boundary is a stated updraft value you can argue with:
+//   0.5 m/s = the edge of Dead   (a model's own sink eats this)
+//   1.0 m/s = the edge of Weak   (a light DLG climbs, nothing else does)
+//   2.0 m/s = the edge of Moderate
+//   3.5 m/s = the edge of Strong
+//   5.5 m/s = full scale
+const UPDRAFT_ANCHORS=[[0,0],[0.5,0.10],[1.0,0.22],[2.0,0.45],[3.5,0.70],[5.5,1.00]];
+function updraftIndex(ms){
+  if(!Number.isFinite(ms)||ms<=0) return 0;
+  const A=UPDRAFT_ANCHORS;
+  for(let k=1;k<A.length;k++){
+    if(ms<=A[k][0]){
+      const [x0,y0]=A[k-1],[x1,y1]=A[k];
+      return y0+(ms-x0)/(x1-x0)*(y1-y0);
+    }
+  }
+  return 1;
+}
+
 function thermalDay(i){
   if(!windCache||!windCache.time) return {idx:1,label:'—',why:'no live data',blh:null};
   const sun=sunAtForecast(i);
@@ -1072,6 +1110,29 @@ function thermalDay(i){
   const heatF = Math.max(0,Math.sin(sun.alt*Math.PI/180))*(1-cc/100);
   const blh = windCache.blh&&Number.isFinite(windCache.blh[i])?windCache.blh[i]:null;
   const blhUsed = blh!=null;
+
+  // ---- Path 1: physics ----
+  // Note the asymmetry: once radiation and mixing depth are both present the
+  // physics is authoritative INCLUDING when it says zero. A capped or dead
+  // result means net radiation or the updraft profile genuinely does not
+  // support thermals, and must not be overridden by the sunnier proxy below --
+  // otherwise an overcast hour reads "Moderate" purely on sun angle.
+  const phys = thermalStructure(i);
+  if(phys){
+    const t = phys.thermal;
+    const core = (t && !t.capped) ? t.peakUpdraft : 0;
+    const idx = Math.max(0,Math.min(1,updraftIndex(core)));
+    const label = idx<0.10?'Dead 😴':idx<0.22?'Weak':idx<0.45?'Moderate':idx<0.70?'Strong 🔥':'Booming 🚀';
+    const why = (core>0
+        ? core.toFixed(1)+' m/s core at '+Math.round(phys.heightAgl)+' m · w* '+phys.wStar.toFixed(1)+' m/s'
+        : (phys.wStar>0 ? 'updraft doesn’t reach '+Math.round(phys.heightAgl)+' m'
+                        : 'not enough net radiation to drive thermals'))
+              + ' · mixing layer '+Math.round(blh).toLocaleString()+' m'
+              + (cc>5?' · '+Math.round(cc)+'% low cloud':'');
+    return {idx,label,why,blh,blhUsed:true,heatF,cc,sunAlt:sun.alt,core,wStar:phys.wStar,modelled:true};
+  }
+
+  // ---- Path 2: original proxy, unchanged ----
   const blGate = blhUsed ? Math.max(0,Math.min(1,(blh-250)/1250)) : null;
   // SAFETY (per meteorology + data review): without mixing-layer depth we can't confirm thermals
   // aren't capped, so we MUST NOT let clear sun alone read "Strong/Booming". Cap the score & label
@@ -1082,8 +1143,9 @@ function thermalDay(i){
   else        label = idx<0.10?'Dead 😴':idx<0.22?'Weak?':'Fair?';   // depth unknown → never above "Fair"
   const why = 'sun '+Math.round(heatF*100)+'%'+(cc>5?' · '+Math.round(cc)+'% low cloud':' · clear sky')
             +(blhUsed?' · mixing layer '+Math.round(blh).toLocaleString()+' m'
-                     :' · ⚠ mixing-layer depth unavailable — heating only, treat as uncertain');
-  return {idx,label,why,blh,blhUsed,heatF,cc,sunAlt:sun.alt};
+                     :' · ⚠ mixing-layer depth unavailable — heating only, treat as uncertain')
+            +' · ⚠ no solar-radiation data — proxy model';
+  return {idx,label,why,blh,blhUsed,heatF,cc,sunAlt:sun.alt,modelled:false};
 }
 
 // ---------------------------------------------------------------------------
@@ -1097,6 +1159,32 @@ function thermalDay(i){
 // of these returns null and the UI simply omits the section.
 // ---------------------------------------------------------------------------
 
+// Field elevation at a lat/lon, sampled from the loaded terrain grid.
+//
+// Open-Meteo also reports an elevation, but it is the elevation of the whole
+// forecast grid CELL, which at a mountain site can be hundreds of metres from
+// where you actually stand. Density feeds every speed and sink number we show,
+// so prefer the real terrain when it is loaded. Bilinear, to avoid a readout
+// that steps as the map is panned across cell boundaries.
+function terrainElevationAt(lat, lon){
+  if(!G || !G.z || !G.bounds) return null;
+  let b; try{ b=G.bounds; }catch(e){ return null; }
+  const n=b.getNorth(), s0=b.getSouth(), w0=b.getWest(), e0=b.getEast();
+  if(!(lat<=n && lat>=s0 && lon>=w0 && lon<=e0)) return null;    // outside the loaded tile
+  // Grid row 0 is the NORTH edge.
+  const fx=(lon-w0)/(e0-w0)*(G.w-1), fy=(n-lat)/(n-s0)*(G.h-1);
+  const x0=Math.max(0,Math.min(G.w-1,Math.floor(fx))), y0=Math.max(0,Math.min(G.h-1,Math.floor(fy)));
+  const x1=Math.min(G.w-1,x0+1), y1=Math.min(G.h-1,y0+1);
+  const tx=fx-x0, ty=fy-y0;
+  const z=G.z;
+  const z00=z[y0*G.w+x0], z10=z[y0*G.w+x1], z01=z[y1*G.w+x0], z11=z[y1*G.w+x1];
+  if(![z00,z10,z01,z11].every(Number.isFinite)) return null;
+  const v=z00*(1-tx)*(1-ty)+z10*tx*(1-ty)+z01*(1-tx)*ty+z11*tx*ty;
+  // The terrain source encodes sea as ~0; a negative or absurd value means we
+  // sampled a nodata hole, so fall back rather than report it.
+  return (v>-30 && v<9000) ? v : null;
+}
+
 // Ambient air state for density/viscosity. Field elevation is not optional:
 // ignoring it at a 1,500 m site overstates density ~16%.
 function soarEnv(i){
@@ -1104,12 +1192,18 @@ function soarEnv(i){
             : (windCache && document.getElementById('fhour')
                ? Math.min((windCache.time||[]).length-1, Math.max(0,+document.getElementById('fhour').value))
                : 0);
-  let tempC=15, elevM=0;
+  let tempC=15, elevM=0, elevSrc='assumed sea level';
   if(windCache){
     if(windCache.t2m && Number.isFinite(windCache.t2m[idx])) tempC=windCache.t2m[idx];
-    if(Number.isFinite(windCache.elev)) elevM=windCache.elev;
+    if(Number.isFinite(windCache.elev)){ elevM=windCache.elev; elevSrc='forecast grid'; }
   }
-  return {tempC, elevM, i:idx};
+  // Prefer the real terrain under the map-view centre over the forecast cell.
+  try{
+    const c=map.getCenter();
+    const zt=terrainElevationAt(c.lat, c.lng);
+    if(zt!=null){ elevM=zt; elevSrc='terrain'; }
+  }catch(e){}
+  return {tempC, elevM, elevSrc, i:idx};
 }
 
 // Bowen ratio (sensible/latent heat split) sets how much of the sun's energy
@@ -1124,8 +1218,42 @@ function bowenRatio(i){
   return Math.max(0.25, Math.min(4.0, 0.25+dep*0.18));
 }
 
-// Full physical assessment at the forecast hour, for the working height AGL.
-// Returns null (never a confident guess) when inputs are missing.
+// Representative RC working height AGL. The thermal-day index is evaluated here
+// so it means the same thing hour to hour and place to place. 75 m is a typical
+// model-soaring working height and well inside the 400 ft (122 m) FAA ceiling.
+const WORK_HEIGHT_M = 75;
+
+// Aircraft-INDEPENDENT thermal structure at forecast hour i: w*, radius, core
+// updraft, environment sink. This is what the thermal-day index is built on, so
+// the index rates the air rather than whatever model is currently selected.
+//
+// Memoised: thermalDay() runs it for every hour of the strip and again for the
+// map, and the inputs only change when the forecast or the map centre does.
+let _structCache={key:null,byHour:{}};
+function thermalStructure(i, heightAgl){
+  if(!window.SoaringPhysics || !windCache) return null;
+  const sw  = windCache.swr && Number.isFinite(windCache.swr[i]) ? windCache.swr[i] : null;
+  const blh = windCache.blh && Number.isFinite(windCache.blh[i]) ? windCache.blh[i] : null;
+  if(sw==null || blh==null) return null;            // cannot do physics without both
+  const h = (heightAgl!=null?heightAgl:WORK_HEIGHT_M);
+  const env=soarEnv(i);
+  const key=windCache.fetchedAt+'|'+Math.round(env.elevM)+'|'+h;
+  if(_structCache.key!==key) _structCache={key:key,byHour:{}};
+  if(_structCache.byHour[i]!==undefined) return _structCache.byHour[i];
+
+  const wStar=SoaringPhysics.convectiveVelocity(sw, blh, env.tempC, bowenRatio(i), env.elevM);
+  const out = (wStar==null) ? null : {
+    wStar: wStar,
+    thermal: SoaringPhysics.thermalAt(wStar, blh, h),
+    heightAgl: h, zi: blh, shortwave: sw, env: env
+  };
+  _structCache.byHour[i]=out;
+  return out;
+}
+
+// Full assessment INCLUDING the selected aircraft: adds the climb it can get out
+// of the structure above. Returns null (never a confident guess) when inputs are
+// missing.
 function thermalPhysics(i, heightAgl){
   if(!window.SoaringPhysics || !windCache) return null;
   const sw  = windCache.swr && Number.isFinite(windCache.swr[i]) ? windCache.swr[i] : null;
@@ -1135,7 +1263,7 @@ function thermalPhysics(i, heightAgl){
   const w=currentWind();
   const r=SoaringPhysics.assess({
     shortwave:sw, zi:blh, tempC:env.tempC, elevationM:env.elevM, bowen:bowenRatio(i),
-    heightAgl:(heightAgl!=null?heightAgl:75),
+    heightAgl:(heightAgl!=null?heightAgl:WORK_HEIGHT_M),
     cls:AC.class, massG:AC.auw, areaDm2:AC.area, windMs:(w&&w.speed)||0
   });
   return (r && r.ok) ? r : null;
@@ -1148,11 +1276,11 @@ function thermalPhysicsHtml(i){
   if(!r) return '';
   const t=r.thermal, c=r.climb;
   const f=(x,d)=>x.toFixed(d==null?2:d);
-  let h='<div class="sim-line"><span>Convective strength w*</span><b>'+f(r.wStar)+' m/s</b></div>';
+  // w* and the core updraft are already on the badge line above, so this block
+  // only carries what depends on the AIRCRAFT.
+  let h='';
   if(t && !t.capped){
-    h+='<div class="sim-line"><span>Thermal core at '+Math.round(r.heightAgl)+' m</span><b>'
-      +f(t.peakUpdraft)+' m/s</b></div>'
-      +'<div class="sim-line"><span>Thermal size</span><b>'+Math.round(t.coreRadius)+' m core · '
+    h+='<div class="sim-line"><span>Thermal size</span><b>'+Math.round(t.coreRadius)+' m core · '
       +Math.round(t.radius)+' m outer</b></div>';
   }
   if(c){
@@ -1229,7 +1357,8 @@ function updateConditions(){
   // Empty string when radiation or mixing depth is unavailable.
   const physBody = thermalPhysicsHtml(i);
   const phys = physBody
-    ? '<div class="sim-hint" style="margin:9px 0 3px;opacity:.75;font-weight:600">Measured thermal strength</div>'+physBody
+    ? '<div class="sim-hint" style="margin:9px 0 3px;opacity:.75;font-weight:600">Your '
+      +esc(AC.label)+' in this thermal</div>'+physBody
     : '';
   const deadNote = dayIdx<0.10 ? '<div class="sim-hint" style="margin:2px 0 6px;color:#f5b942">Map dimmed — thermals are essentially off right now. Slope/ridge lift (if there’s wind) is unaffected.</div>' : '';
   box.innerHTML='<div class="sim-hint" style="margin-bottom:6px">📍 For the map-view center · '+loc+'</div>'
@@ -1246,8 +1375,11 @@ function updateConditions(){
     +(cc!=null?'<div class="sim-line"><span>Low cloud</span><b>'+Math.round(cc)+'%</b></div>':'')
     +(cape!=null?'<div class="sim-line" style="opacity:.6"><span>Instability (CAPE)</span><b>'+Math.round(cape)+' J/kg</b></div>':'')
     +phys
-    +'<div class="bd-src" style="margin-top:7px">Thermals today (the 0–100% badge and map colour) = surface heating (sun × clear-sky) × mixing-layer depth; it doesn’t read lapse rate, so it can under-call punchy post-frontal days. '
-      +(phys?'The m/s figures below it come from the Allen (2006) NASA updraft model driven by forecast solar radiation and mixing depth, flown against a solved drag polar for your aircraft. ':'')
+    +'<div class="bd-src" style="margin-top:7px">'
+      +(td.modelled
+        ? 'Thermals today = core updraft at '+WORK_HEIGHT_M+' m from the Allen (2006) NASA updraft model, driven by forecast solar radiation and mixing depth. It rates the air, not your model — the climb figures above are that thermal flown against a drag polar solved for your aircraft. Doesn’t read lapse rate, so it can under-call punchy post-frontal days.'
+        : 'Thermals today = surface heating (sun × clear-sky) × mixing-layer depth — a proxy, used because solar-radiation data is unavailable here. It doesn’t read lapse rate, so it can under-call punchy post-frontal days.')
+      +' Elevation '+Math.round(soarEnv(i).elevM)+' m ('+soarEnv(i).elevSrc+'). '
       +'Forecast = Open-Meteo; always verify at the field.</div>';
   renderThrowWindow();
 }
@@ -1268,13 +1400,25 @@ function renderThrowWindow(){
   let firstGood=null,lastGood=null;
   let cells='';
   hrs.forEach(o=>{
-    if(o.idx>=0.33){ if(firstGood==null)firstGood=o.hr; lastGood=o.hr+1; }   // pilots work weak-moderate lift too
+    // Threshold tied to the same boundary the "Moderate" label uses, so the
+    // strip and the badge can never disagree. On the physics scale that is a
+    // 1.0 m/s core -- enough for a light model to climb on, which is the bar
+    // this app is actually about.
+    if(o.idx>=0.22){ if(firstGood==null)firstGood=o.hr; lastGood=o.hr+1; }
     const [r,g,b]=o.idx<0.10?[58,64,74]:thermalColor(o.idx);
     cells+='<div class="tw-cell'+(o.i===sel?' tw-sel':'')+'" title="'+fmtHr(o.hr)+' — '+Math.round(o.idx*100)+'%" style="background:rgb('+r+','+g+','+b+')" onclick="setFhour('+o.i+')"></div>';
   });
+  // Report the peak in m/s when the physics ran: "peak ~16%" tells a pilot
+  // nothing, "peak core 0.8 m/s" tells them their model won't out-climb its
+  // own sink.
+  let bestCore=null;
+  for(const o of hrs){ const td=thermalDay(o.i); if(td.modelled && td.core!=null && (bestCore==null||td.core>bestCore)) bestCore=td.core; }
+  const peakTxt = bestCore!=null ? 'peak core '+bestCore.toFixed(1)+' m/s'
+                                 : 'peak ~'+Math.round(best*100)+'%';
   const win = (firstGood!=null)
     ? '🪂 Best window: <b>'+fmtHr(firstGood)+'–'+fmtHr(lastGood)+'</b>'
-    : (best<0.10 ? '😴 No usable thermals today — slope/ridge only' : '🤏 Marginal all day — peak ~'+Math.round(best*100)+'%');
+    : (best<0.10 ? '😴 No usable thermals today — slope/ridge only'
+                 : '🤏 Marginal all day — '+peakTxt);
   box.innerHTML='<div class="tw-title">When to throw today</div>'
     +'<div class="tw-strip">'+cells+'</div>'
     +'<div class="tw-axis"><span>6a</span><span>noon</span><span>8p</span></div>'
