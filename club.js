@@ -30,7 +30,7 @@ function toast(msg){                 // an open dialog covers the page, so the m
 async function ask(query){           // run a database call; throw something readable
   const {data,error}=await query;
   if(error){
-    if(error.code==='P0001') throw new Error(error.message);              // our own wording
+    if(error.code==='P0001') throw new Error(error.message.replace(/\bcrew/g,'club'));              // our own wording
     if(/fetch|network|load failed/i.test(error.message||'')) throw new Error("Can't reach the server. Check your signal and try again.");
     console.error(error); throw new Error("That didn't work. Refresh and try again.");
   }
@@ -85,23 +85,28 @@ function climbArt(){                 // a glider's track, circling up through li
 async function googleReady(){
   try{ const r=await fetch(SUPA_URL+'/auth/v1/settings',{headers:{apikey:SUPA_KEY}}); return !!(await r.json()).external.google; }catch(e){ return true; }
 }
+// Google refuses to sign people in inside other apps' built-in browsers
+const inApp=()=>/FBAN|FBAV|Instagram|Messenger|Snapchat|TikTok|musical_ly|Line\/|; wv\)/i.test(navigator.userAgent);
+async function copy(text,done){ try{ await navigator.clipboard.writeText(text); }catch(e){ throw new Error("Couldn't copy it. Press and hold the link to copy it yourself."); } toast(done); }
 async function frontDoor(){
   const code=readInvite(); let inv=null, dead=false;
   const [ready,peek]=await Promise.all([within(4000,googleReady()), code?within(4000,sb.rpc('peek_invite',{invite_code:code})):null]);   // don't leave someone staring at a blank page on weak signal
   if(me) return;                     // signed in while we were asking
   if(peek&&!peek.error){ inv=peek.data[0]||null; dead=!inv; if(dead) store.set('liftInvite',null); }
-  const go=h('button',{class:'google',disabled:ready===false,onclick:busy(async()=>{
+  const stuck=inApp(), here=HOME+(inv?'#join='+code:'');
+  const go=stuck?h('button',{onclick:busy(()=>copy(here,'Link copied. Now open Safari or Chrome.'))},'Copy link'):h('button',{class:'google',disabled:ready===false,onclick:busy(async()=>{
     const {error}=await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:HOME}});
     if(error) throw new Error("Couldn't open Google sign-in. Try again.");
   })},'Continue with Google');
   const fine=ready===false?"Sign-in isn't switched on yet. Check back soon."
+    :stuck?'Google blocks sign-in inside this app. Copy the link, then open it in Safari or Chrome.'
     :dead?'That invite has expired or been used up. Ask for a fresh link, or start your own club.'
     :'Invite only. Your club sees your handle, never your email.';
   show(
     h('div',{class:'hero'},
       h('div',{},
         h('h1',{},inv?"You're invited.":'Lunch is a contest.'),
-        h('p',{class:'lede'},inv?inv.invited_by+' wants you in '+inv.crew_name+'. Sign in to take your spot on the board.'
+        h('p',{class:'lede'},inv?inv.invited_by+' wants you in '+inv.crew_name+', a private leaderboard for glider flights. Sign in to take your spot.'
           :'Throw it. Find lift. Stay up longest. '+BRAND+' keeps score for you and the friends you fly with.'),
         go, h('p',{class:'fine'},fine)),
       climbArt()),
@@ -114,7 +119,7 @@ async function frontDoor(){
 // ---------------------------------------------------------------- signed-in steps
 function pickHandle(){
   const name=h('input',{name:'handle',required:true,minlength:2,maxlength:24,autocomplete:'off',autocapitalize:'off'});
-  show(h('div',{class:'step'},h('h1',{},'Pick a handle'),h('p',{},'This is the name on the board. Your email stays private.'),
+  show(h('div',{class:'step'},h('h1',{},'Pick a handle'),h('p',{},'This is the name your club sees. A nickname or first name works, and you can change it later.'),
     h('form',{onsubmit:busy(async()=>{
       const v=name.value.trim(); if(v.length<2) throw new Error('Use at least 2 characters.');
       const r=await sb.from('pilots').insert({id:me.id,handle:v});
@@ -169,10 +174,13 @@ async function openClub(c,clubs){
   const here=club={...c,mine:c.owner_id===me.id,flights:[],members:[],names:new Map()};
   store.set('liftLast',c.id);
   await loadClub(here); if(here!==club) return;
+  const since=n=>here.flights.some(f=>f.flown_on>=daysAgo(n));     // open on the newest board that has something on it
+  period=since(0)?'today':since(6)?'week':here.flights.length?'all':'today';
   show(
     h('div',{class:'clubhead'},
       h('div',{},h('h1',{},club.name),h('p',{id:'count'})),
-      h('button',{onclick:logFlight},'Log a flight')),
+      h('div',{class:'btns'},h('button',{onclick:logFlight},'Log a flight'),
+        club.mine&&h('button',{class:'quiet',onclick:()=>document.getElementById('invite').scrollIntoView({behavior:'smooth',block:'center'})},'Invite friends'))),
     h('div',{class:'cols'},
       h('div',{},
         h('section',{},h('div',{class:'filters'},
@@ -183,11 +191,12 @@ async function openClub(c,clubs){
       h('div',{},
         club.mine&&h('section',{class:'panel invite',id:'invite'}),
         h('section',{},h('h2',{},'Members'),h('ul',{class:'list',id:'members'})),
-        h('section',{},h('h2',{},'Clubs'),h('div',{class:'btns'},
+        h('section',{},h('h2',{},'Your clubs'),h('div',{class:'btns'},
           clubs.filter(k=>k.id!==c.id).map(k=>h('button',{class:'quiet',onclick:busy(()=>openClub(k,clubs))},k.name)),
-          h('button',{class:'quiet',onclick:()=>startClub(true)},'Start another'))),
+          h('button',{class:'quiet',onclick:()=>startClub(true)},'Start another club'))),
         h('section',{class:'btns'},
           h('button',{class:'link',onclick:busy(changeHandle)},'Change handle'),
+          club.mine&&h('button',{class:'link',onclick:busy(renameClub)},'Rename club'),
           club.mine?h('button',{class:'link',onclick:busy(deleteClub)},'Delete this club'):h('button',{class:'link',onclick:busy(leaveClub)},'Leave this club')))));
   draw(); if(club.mine) drawInvite();
   timer=setInterval(()=>{ if(!document.hidden) refresh(); },30000);
@@ -223,7 +232,8 @@ function standings(flights,metric,from){
 function drawBoard(){
   const box=document.getElementById('board'); if(!box) return;
   const from=period==='today'?daysAgo(0):period==='week'?daysAgo(6):null, rows=standings(club.flights,metric,from);
-  if(!rows.length){ box.replaceChildren(h('li',{class:'empty'},period==='today'?'Nobody has flown today. First throw takes the lead.':'No flights here yet.')); return; }
+  if(!rows.length){ box.replaceChildren(h('li',{class:'empty'},club.flights.some(f=>!from||f.flown_on>=from)?(metric==='launch'?'No launch heights logged yet.':'No flight times logged yet.')
+    :period==='today'?'Nobody has flown today. First throw takes the lead.':'No flights here yet.')); return; }
   box.replaceChildren(...rows.map(r=>h('li',{class:r.pos===1?'lead':''},h('span',{class:'pos'},r.pos),
     h('span',{class:'who'},nameOf(r.id),h('small',{},metric==='air'?r.n+(r.n===1?' flight':' flights'):[niceDay(r.f.flown_on),r.f.spot].filter(Boolean).join(', '))),
     h('span',{class:'val'},metric==='launch'?r.v+' ft':clock(r.v)))));
@@ -284,35 +294,52 @@ function logFlight(){
   const day=h('input',{name:'day',type:'date',required:true,value:daysAgo(0),max:daysAgo(0)});
   const pin=h('input',{type:'checkbox',name:'pin'}), notes=h('input',{name:'notes',maxlength:200,autocomplete:'off'});
   const box=h('dialog',{'aria-label':'Log a flight',onclose:()=>{ document.body.append(toastBox); box.remove(); }},h('h2',{},'Log a flight'),
+    h('p',{class:'hint'},'A time or a launch height is all you need.'),
     h('form',{onsubmit:busy(async()=>{
       const secs=(+min.value||0)*60+(+sec.value||0), feet=+ft.value||0;
       if(!secs&&!feet) throw new Error('Add a flight time or a launch height.');
+      const save=box.querySelector('form .btns button'); save.textContent='Saving';
+      try{
       const row={crew_id:club.id,pilot_id:me.id,flown_on:day.value,secs:secs||null,launch_ft:feet||null,spot:spot.value.trim()||null,notes:notes.value.trim()||null};
       if(pin.checked){
+        save.textContent='Getting location';
         const pos=await new Promise((ok,no)=>navigator.geolocation?navigator.geolocation.getCurrentPosition(ok,no,{timeout:10000,maximumAge:120000}):no()).catch(()=>null);
         if(!pos) throw new Error("Couldn't get your location. Untick it, or allow location and try again.");
         row.lat=+pos.coords.latitude.toFixed(5); row.lon=+pos.coords.longitude.toFixed(5);
       }
-      await ask(sb.from('crew_flights').insert(row)); store.set('liftSpot',row.spot); box.close(); await refresh(); toast('Flight logged.');
+      await ask(sb.from('crew_flights').insert(row)); store.set('liftSpot',row.spot); box.close(); await refresh(); toast('Flight logged.'+placed(row));
+      }finally{ save.textContent='Log flight'; }
     })},
       h('div',{class:'row'},h('label',{},'Minutes',min),h('label',{},'Seconds',sec),h('label',{},'Launch (ft)',ft)),
-      h('div',{class:'row'},h('label',{},'Spot',spot,h('datalist',{id:'spots'},spots.map(s=>h('option',{value:s})))),h('label',{},'Date',day)),
-      h('label',{},'Notes',notes),
+      h('div',{class:'row'},h('label',{},'Spot (optional)',spot,h('datalist',{id:'spots'},spots.map(s=>h('option',{value:s})))),h('label',{},'Date',day)),
+      h('label',{},'Notes (optional)',notes),
       h('label',{class:'check'},pin,'Add my location. Only the club sees it.'),
       h('div',{class:'btns'},h('button',{},'Log flight'),h('button',{type:'button',class:'quiet',onclick:()=>box.close()},'Cancel'))));
   document.body.append(box); box.showModal(); min.focus();
+}
+function placed(row){                // tell them where that throw put them
+  if(row.flown_on!==daysAgo(0)||!row.secs) return '';
+  const mine=standings(club.flights,'time',daysAgo(0)).find(r=>r.id===me.id); if(!mine||club.members.length<2) return '';
+  return mine.pos===1?" You're leading today.":" You're number "+mine.pos+' today.';
 }
 async function changeHandle(){
   const v=(prompt('New handle (2 to 24 characters)',me.handle)||'').trim(); if(!v||v===me.handle) return;
   if(v.length<2||v.length>24) throw new Error('Use 2 to 24 characters.');
   await ask(sb.from('pilots').update({handle:v}).eq('id',me.id)); me.handle=v; await refresh();
 }
+async function renameClub(){
+  const v=(prompt('New club name (2 to 40 characters)',club.name)||'').trim(); if(!v||v===club.name) return;
+  if(v.length<2||v.length>40) throw new Error('Use 2 to 40 characters.');
+  await ask(sb.from('crews').update({name:v}).eq('id',club.id)); await enter(club.id); toast('Club renamed.');
+}
 async function leaveClub(){
   if(!confirm('Leave '+club.name+'? Your flights stay on its board.')) return;
   await ask(sb.from('crew_members').delete().eq('crew_id',club.id).eq('pilot_id',me.id)); club=null; await enter();
 }
 async function deleteClub(){
-  if(prompt('This deletes the club and every flight in it for everyone. Type the club name to confirm.')!==club.name) return;
+  const typed=prompt('This deletes the club and every flight in it for everyone. Type '+club.name+' to confirm.');
+  if(typed==null) return;
+  if(typed.trim()!==club.name){ toast("That didn't match, so nothing was deleted."); return; }
   await ask(sb.from('crews').delete().eq('id',club.id)); club=null; await enter();
 }
 

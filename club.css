@@ -45,11 +45,11 @@ button.google{background:#fff;color:#1c2733;min-width:250px}
 .how div{padding:24px 24px 8px 0} .how h2{font-size:28px;font-weight:700;margin-bottom:8px} .how p{color:var(--muted);max-width:30ch}
 
 /* small steps: handle, start a club, accept invite */
-.step{max-width:460px;padding:36px 0} .step h1{font-size:52px;font-weight:800;font-style:italic;text-transform:uppercase}
+.step{max-width:460px;padding:36px 0} .step h1{font-size:clamp(38px,11vw,52px);overflow-wrap:anywhere;font-weight:800;font-style:italic;text-transform:uppercase}
 .step>p{color:var(--muted);margin:14px 0 22px}
 label{display:block;font-weight:600;font-size:14px;color:var(--muted)}
 input{width:100%;margin-top:6px;font:500 17px/1.2 var(--body);color:var(--text);background:var(--sky2);border:1px solid var(--line);border-radius:10px;padding:0 14px;min-height:48px}
-input[type=date]{padding:0 8px;font-size:15px}
+input[type=date]{padding:0 8px;font-size:16px}
 input[type=checkbox]{width:20px;min-height:20px;height:20px;margin:0;accent-color:var(--hot)}
 form{display:grid;gap:16px} form .row{display:flex;gap:12px} form .row>*{flex:1;min-width:0}
 .check{display:flex;align-items:center;gap:10px;min-height:44px;color:var(--text)}
@@ -75,7 +75,7 @@ section+section{margin-top:36px} section h2{font-size:28px;font-weight:700;margi
 .list{list-style:none;margin:0;padding:0} .list li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);min-height:56px}
 .list span{min-width:0;overflow-wrap:anywhere} .list small{display:block;color:var(--muted);font-size:14px}
 .panel{background:var(--panel);border-radius:14px;padding:20px}
-.invite p{color:var(--muted);font-size:15px;margin-bottom:14px} .invite input{font-size:14px;margin-bottom:12px}
+.invite p{color:var(--muted);font-size:15px;margin-bottom:14px} .invite input{font-size:16px;margin-bottom:12px}
 .btns{display:flex;gap:10px;flex-wrap:wrap}
 #toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--text);color:var(--sky);font-weight:600;padding:13px 18px;border-radius:10px;max-width:calc(100vw - 40px);z-index:10}
 @media (max-width:780px){
@@ -85,7 +85,8 @@ section+section{margin-top:36px} section h2{font-size:28px;font-weight:700;margi
 }
 dialog{width:min(460px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;border:1px solid var(--line);border-radius:16px;padding:24px;background:var(--panel);color:var(--text)}
 dialog::backdrop{background:rgba(3,8,14,.72)}
-dialog h2{font-size:34px;font-weight:800;font-style:italic;text-transform:uppercase;margin-bottom:18px}
+dialog h2{font-size:34px;font-weight:800;font-style:italic;text-transform:uppercase;margin-bottom:8px}
+.hint{color:var(--muted);font-size:15px;margin-bottom:18px}
 
 /* privacy policy */
 .policy{max-width:680px} .policy h1{font-size:clamp(44px,7vw,64px);font-weight:800;font-style:italic;text-transform:uppercase;margin:24px 0 10px}
