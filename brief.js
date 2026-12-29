@@ -23,6 +23,75 @@
   var expanded = false;
 
   function fmt(x, d) { return (x == null || !isFinite(x)) ? '—' : x.toFixed(d == null ? 1 : d); }
+
+  // ---- where to go -------------------------------------------------------
+  // Self-contained so the band still works if the app's own helpers move.
+  var R_EARTH_MI = 3958.8;
+  function rad(d) { return d * Math.PI / 180; }
+  function milesBetween(a1, o1, a2, o2) {
+    var dA = rad(a2 - a1), dO = rad(o2 - o1);
+    var x = Math.sin(dA / 2) * Math.sin(dA / 2)
+          + Math.cos(rad(a1)) * Math.cos(rad(a2)) * Math.sin(dO / 2) * Math.sin(dO / 2);
+    return 2 * R_EARTH_MI * Math.asin(Math.min(1, Math.sqrt(x)));
+  }
+  function bearing(a1, o1, a2, o2) {
+    var dO = rad(o2 - o1);
+    var y = Math.sin(dO) * Math.cos(rad(a2));
+    var x = Math.cos(rad(a1)) * Math.sin(rad(a2)) - Math.sin(rad(a1)) * Math.cos(rad(a2)) * Math.cos(dO);
+    return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+  }
+  var PTS = ['N','NE','E','SE','S','SW','W','NW'];
+  function heading(deg) { return PTS[Math.round(deg / 45) % 8]; }
+  function miles(m) { return m < 10 ? m.toFixed(1) : String(Math.round(m)); }
+
+  /** The pot of gold: best ground near you, measured from your GPS if we have
+   *  it. Rendered on the card face, never behind the tap-to-expand -- the
+   *  whole complaint was having to pan the map and read pins to find it. */
+  function gold() {
+    var g = (typeof GOLD !== 'undefined') ? GOLD : null;
+    var state = g && g.state;
+
+    if (state === 'searching') {
+      return '<div class="bc-gold bc-g-busy"><span class="bc-g-ico">◴</span>'
+        + '<span class="bc-g-txt">Scanning the ground around you…</span></div>';
+    }
+    if (state === 'empty') {
+      return '<div class="bc-gold" data-gold="find"><span class="bc-g-ico">⌖</span>'
+        + '<span class="bc-g-txt">Nothing standout nearby — widen the radius</span>'
+        + '<span class="bc-g-go">›</span></div>';
+    }
+    if (state === 'found' && g.spots && g.spots.length) {
+      // Measure from the pilot, not the search centre -- they are not always
+      // the same point, and "4 mi NE" is only useful from where you stand.
+      var from = (typeof userLoc !== 'undefined' && userLoc) ? userLoc : g.center;
+      var best = null, bestMi = Infinity;
+      for (var i = 0; i < g.spots.length; i++) {
+        var sp = g.spots[i];
+        var mi = milesBetween(from.lat, from.lon, sp.lat, sp.lon);
+        // Rank order already encodes quality; among the top few prefer the
+        // closest, because a slightly better hill 30 mi away is not the answer.
+        var pen = mi + i * 1.5;
+        if (pen < bestMi) { bestMi = pen; best = sp; best._mi = mi; }
+      }
+      if (!best) return '';
+      var deg = bearing(from.lat, from.lon, best.lat, best.lon);
+      var air = best.air && best.air.level ? best.air.level : 'clear';
+      var airCls = air === 'clear' ? 'ok' : (air === 'caution' ? 'warn' : 'bad');
+      return '<div class="bc-gold bc-g-hit" data-gold="fly">'
+        + '<span class="bc-g-ico">★</span>'
+        + '<div class="bc-g-body">'
+        +   '<div class="bc-g-ttl">' + miles(best._mi) + ' mi ' + heading(deg)
+        +     ' <span class="bc-g-kind">' + (best.isSlope ? 'slope face' : 'thermal source') + '</span></div>'
+        +   '<div class="bc-g-meta">' + Math.round(best.v * 100) + '/100'
+        +     ' · <span class="bc-g-air ' + airCls + '">' + air + ' airspace</span></div>'
+        + '</div>'
+        + '<span class="bc-g-dir" data-gold="dir" data-lat="' + best.lat + '" data-lon="' + best.lon + '">Go ↗</span>'
+        + '</div>';
+    }
+    return '<div class="bc-gold" data-gold="find"><span class="bc-g-ico">⌖</span>'
+      + '<span class="bc-g-txt">Find the best spot near me</span>'
+      + '<span class="bc-g-go">›</span></div>';
+  }
   function fpm(ms) { return Math.round(ms * 196.85 / 10) * 10; }
 
   /** Collect everything the card needs. Returns null if there is no forecast. */
@@ -178,10 +247,10 @@
     if (!d) {
       html = '<div class="bc-top"><span class="bc-dot" style="background:#8a93a0"></span>'
         + '<span class="bc-word" style="color:#8a93a0">Turn on live wind</span></div>'
-        + '<div class="bc-sub">for a real forecast at this spot</div>';
+        + '<div class="bc-sub">for a real forecast at this spot</div>' + gold();
       cls = 'bc';
     } else {
-      html = headline(d) + (expanded ? '<div class="bc-detail">' + detail(d) + '</div>' : '');
+      html = headline(d) + gold() + (expanded ? '<div class="bc-detail">' + detail(d) + '</div>' : '');
       cls = 'bc' + (expanded ? ' bc-open' : '');
     }
     list.forEach(function (el) { el.className = cls; el.innerHTML = html; });
@@ -195,6 +264,33 @@
   document.addEventListener('click', function (ev) {
     var card = ev.target.closest && ev.target.closest('#briefCard, #briefMount');
     if (!card) return;
+
+    // The where-to-go band is its own control: tapping it must act, not
+    // expand or collapse the derivation underneath.
+    var hit = ev.target.closest('[data-gold]');
+    if (hit) {
+      ev.stopPropagation();
+      var what = hit.getAttribute('data-gold');
+      if (what === 'dir') {
+        var lat = hit.getAttribute('data-lat'), lon = hit.getAttribute('data-lon');
+        global.open('https://www.google.com/maps/dir/?api=1&destination=' + lat + ',' + lon, '_blank', 'noopener');
+      } else if (what === 'fly') {
+        var g = (typeof GOLD !== 'undefined') ? GOLD : null;
+        if (g && g.spots && g.spots.length && typeof flyToGold === 'function') {
+          var from = (typeof userLoc !== 'undefined' && userLoc) ? userLoc : g.center;
+          var pick = g.spots[0], bestPen = Infinity;
+          for (var i = 0; i < g.spots.length; i++) {
+            var pen = milesBetween(from.lat, from.lon, g.spots[i].lat, g.spots[i].lon) + i * 1.5;
+            if (pen < bestPen) { bestPen = pen; pick = g.spots[i]; }
+          }
+          flyToGold(pick);
+        }
+      } else if (what === 'find' && typeof findGold === 'function') {
+        findGold();
+      }
+      return;
+    }
+
     if (ev.target.closest('.bc-detail')) return;
     toggle();
   });

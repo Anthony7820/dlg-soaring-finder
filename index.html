@@ -74,6 +74,27 @@
   .bc-big small{font-size:14px;font-weight:600;color:var(--muted)}
   .bc-alt{font-size:12px;font-weight:600;color:var(--muted);margin-left:9px}
   .bc-sub{font-size:11.5px;color:var(--muted);margin-top:2px}
+  /* Where to go. The one thing a pilot opens this app to learn, so it sits on
+     the card face as a real tap target -- not a line of text behind a chevron. */
+  .bc-gold{display:flex;align-items:center;gap:10px;margin-top:10px;padding:10px 11px;
+           border-radius:11px;cursor:pointer;min-height:44px;
+           background:linear-gradient(180deg,rgba(255,214,107,.15),rgba(245,185,66,.07));
+           border:1px solid rgba(255,214,107,.30);transition:background .15s,border-color .15s}
+  .bc-gold:active{background:linear-gradient(180deg,rgba(255,214,107,.26),rgba(245,185,66,.13))}
+  .bc-g-ico{font-size:17px;color:#ffd66b;flex:none;line-height:1}
+  .bc-g-txt{font-size:13px;font-weight:650;color:#ffd97a;flex:1}
+  .bc-g-go{font-size:17px;color:#ffd66b;opacity:.65;flex:none}
+  .bc-g-body{flex:1;min-width:0}
+  .bc-g-ttl{font-size:14.5px;font-weight:800;color:#ffe4a0;letter-spacing:-.01em}
+  .bc-g-kind{font-weight:600;font-size:12px;color:#d9c48c;opacity:.9}
+  .bc-g-meta{font-size:11.5px;color:#c9b483;margin-top:1px}
+  .bc-g-air.ok{color:#67d49a}.bc-g-air.warn{color:#ffc46b}.bc-g-air.bad{color:#ff7d7d}
+  .bc-g-dir{flex:none;font-size:12px;font-weight:750;color:#1d1603;background:#ffd66b;
+            border-radius:8px;padding:7px 11px;white-space:nowrap}
+  .bc-g-dir:active{background:#f0c457}
+  .bc-g-busy{opacity:.8;cursor:default}
+  .bc-g-busy .bc-g-ico{animation:bcspin 1.1s linear infinite;display:inline-block}
+  @keyframes bcspin{to{transform:rotate(360deg)}}
   .bc-detail{margin-top:10px;border-top:1px solid var(--line);padding-top:9px;
              max-height:52vh;overflow-y:auto;overflow-x:hidden;cursor:default;
              padding-right:8px;scrollbar-width:thin}
@@ -1706,6 +1727,7 @@ function renderOverlay(){
 
 // ============================ RANK SPOTS ============================
 let spotMarkers=L.layerGroup().addTo(map);
+let GOLD=null;   // best-spot result published to the answer card
 function rankSpots(){
   if(!G||!A)return;
   const {w,h,bounds}=G;const arr=curArr();if(!arr)return;
@@ -1826,7 +1848,7 @@ async function searchEpic(centerOverride){
     jobs.push(loadElevTile(tz,tx,ty).then(el=>{const ox=(tx-x0)*256,oy=(ty-y0)*256;
       for(let r=0;r<256;r++){const dst=(oy+r)*W+ox,src=r*256;for(let c=0;c<256;c++)z[dst+c]=el[src+c];}}));
   }
-  try{ await Promise.all(jobs);}catch(e){ hideStatus(); alert('Could not load terrain for the search.'); return; }
+  try{ await Promise.all(jobs);}catch(e){ hideStatus(); goldFailed(); alert('Could not load terrain for the search.'); return; }
   const west=tile2lon(x0,tz),east=tile2lon(x1+1,tz),north=tile2lat(y0,tz),south=tile2lat(y1+1,tz);
   const mpp=156543.03392*Math.cos(center.lat*Math.PI/180)/2**tz;
   const tpi=buildTPI(z,W,H,Math.max(2,Math.round(120/mpp)));
@@ -1880,6 +1902,11 @@ function drawEpic(top, center){
   epicCenterMarker=L.marker([center.lat,center.lon],{icon:L.divIcon({className:'',html:'<div class="home-marker">⌖</div>',iconSize:[22,22],iconAnchor:[11,11]})})
     .addTo(epicMarkers).bindPopup('Search center · '+esc(center.name));
   const host=document.getElementById('epicSpots');
+  // The ranking used to exist only as sidebar cards, so finding somewhere to fly
+  // meant opening the menu, panning the map and reading pins. Publish it so the
+  // answer card can point straight at the best ground near you.
+  GOLD={state:top.length?'found':'empty', spots:top.slice(), center:center, at:Date.now()};
+  if(window.Brief) Brief.render();
   if(!top.length){host.innerHTML='<div class="legend">No standout spots in that radius — try a larger search.</div>';return;}
   host.innerHTML='';
   const pts=[[center.lat,center.lon]];
@@ -2168,7 +2195,7 @@ function showUserLoc(p){
       .addTo(map).bindPopup('You are here');
   } else userMarker.setLatLng(ll);
 }
-function geoErr(e){ hideStatus(); alert('Location unavailable: '+((e&&e.message)||'')+'\nOn a phone, allow location access and use the https site (not a local file).'); }
+function geoErr(e){ hideStatus(); goldFailed(); alert('Location unavailable: '+((e&&e.message)||'')+'\nOn a phone, allow location access and use the https site (not a local file).'); }
 function locateOnce(cb,silent){
   if(!navigator.geolocation){ if(!silent)alert('Geolocation isn’t supported on this device/browser.'); return; }
   if(!silent)showStatus('Getting your location…');
@@ -2191,6 +2218,16 @@ function epicFromHere(){
   if(!userLoc){ locateOnce(()=>epicFromHere()); return; }
   searchEpic({lat:userLoc.lat,lon:userLoc.lon,name:'your location'});
 }
+// One tap from the answer card: locate, scan, and hand the winner back to the
+// card. Any failure has to clear the searching state or the card lies forever.
+function findGold(){
+  GOLD={state:'searching'}; if(window.Brief) Brief.render();
+  clearTimeout(findGold._t);
+  findGold._t=setTimeout(()=>{ if(GOLD&&GOLD.state==='searching'){GOLD={state:'idle'}; if(window.Brief)Brief.render();} }, 90000);
+  epicFromHere();
+}
+function goldFailed(){ if(GOLD&&GOLD.state==='searching'){ GOLD={state:'idle'}; if(window.Brief) Brief.render(); } }
+function flyToGold(s){ closeSide(); map.flyTo([s.lat,s.lon], 14); }
 
 // ============================ BUILDINGS (beta, OSM Overpass) ============================
 // Optional: fetch building footprints+heights, burn them onto the elevation grid so the
