@@ -92,10 +92,18 @@
   .bc-warn{font-size:11px;color:#f5b942;margin:7px 0;line-height:1.45}
   .bc-note{font-size:10.5px;color:var(--faint);line-height:1.5;margin-top:9px}
   #briefCard{display:none}
+  #introMore{display:none;background:none;border:none;color:var(--accent-2);font-size:12.5px;
+             font-weight:700;padding:8px 0;cursor:pointer}
   @media (max-width:760px){
-    /* On a phone this IS the app: pinned over the map, thumb-reachable. */
-    #briefCard{display:block;position:absolute;left:9px;right:9px;bottom:10px;z-index:1200}
+    /* On a phone this IS the app: pinned over the map, thumb-reachable, and
+       clear of the map attribution strip so the climb figure is never clipped. */
+    #briefCard{display:block;position:absolute;left:9px;right:9px;z-index:1200;
+               bottom:calc(26px + env(safe-area-inset-bottom,0px))}
     #briefMount{display:none}
+    /* Lead with the answer, not a tutorial: the feature rows collapse until asked for. */
+    #intro:not(.intro-full) #introCard .feat{display:none}
+    #intro:not(.intro-full) #introCard .sub{margin-bottom:6px}
+    #introMore{display:block}
   }
   #reticle{display:none;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:1150;pointer-events:none;color:var(--accent-2);font-size:26px;text-shadow:0 0 6px rgba(0,0,0,.8),0 0 2px #000;font-weight:700}
   #placeHere{display:none;position:absolute;bottom:18px;left:50%;transform:translateX(-50%);z-index:1150;border:none;border-radius:11px;padding:11px 18px;font-size:13px;font-weight:700;color:var(--ink);background:linear-gradient(180deg,var(--accent-2),var(--accent));box-shadow:0 8px 22px -8px rgba(78,161,255,.8),var(--shadow);cursor:pointer}
@@ -444,11 +452,31 @@
     <div class="feat"><div class="fi">🌬️</div><div><div class="ft">Set the wind</div><div class="fd">Flip on <b>live wind</b> (auto-fetched + cached) or drag the dial. The ranked spots and lift/rotor layers update to match.</div></div></div>
     <div class="feat"><div class="fi">📍</div><div><div class="ft">Read the ranked list</div><div class="fd">Numbered pins + cards rank the top spots; click any point on the map for a local readout.</div></div></div>
 
+    <button id="introMore" type="button">How it works ▾</button>
     <div class="warn"><b>Plan only — verify before you fly.</b> Airspace and wind are approximate. Always check FAA B4UFLY / LAANC and NOTAMs, stay ≤400 ft AGL and in sight.</div>
-    <button id="introStart" onclick="document.getElementById('intro').style.display='none'">Start exploring →</button>
+    <button id="introStart">Start exploring →</button>
   </div>
 </div>
-<button id="helpBtn" title="How it works" onclick="document.getElementById('intro').style.display='flex'">?</button>
+<button id="helpBtn" title="How it works" onclick="var i=document.getElementById('intro');i.classList.add('intro-full');i.style.display='flex'">?</button>
+<script>
+// The tour used to render on EVERY load, so a returning pilot met a wall of
+// text before the map every single time. Show it once, remember that, and let
+// the ? button bring it back in full whenever they want it.
+(function(){
+  var intro=document.getElementById('intro');
+  var KEY='dlgIntroSeen';
+  try{ if(localStorage.getItem(KEY)) intro.style.display='none'; }catch(e){}
+  document.getElementById('introStart').addEventListener('click',function(){
+    intro.style.display='none';
+    try{ localStorage.setItem(KEY,'1'); }catch(e){}
+  });
+  // On a phone the five feature rows are collapsed by default; this opens them.
+  document.getElementById('introMore').addEventListener('click',function(){
+    intro.classList.toggle('intro-full');
+    this.textContent = intro.classList.contains('intro-full') ? 'How it works ▴' : 'How it works ▾';
+  });
+})();
+</script>
 <button id="menuBtn" title="Menu" aria-label="Toggle panel" onclick="document.getElementById('app').classList.toggle('side-open')">☰</button>
 <button id="btnLocate" title="Show / track my location">📍</button>
 <div id="app">
