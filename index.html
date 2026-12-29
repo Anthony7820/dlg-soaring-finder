@@ -135,6 +135,10 @@
       transform:translateX(-103%);transition:transform .25s ease;z-index:1500;box-shadow:0 0 60px rgba(0,0,0,.65)}
     #app.side-open #side{transform:translateX(0)}
     #app.side-open #sideBackdrop{display:block}
+    /* The drawer covers 86vw, leaving a dimmed sliver of the answer card
+       showing past its edge that reads as a rendering fault. Hide it while
+       the drawer is open; it comes straight back on close. */
+    #app.side-open #briefCard{display:none}
     #mapwrap{width:100vw}
     header{padding-left:62px}            /* clear the hamburger */
     #helpBtn{bottom:auto;top:12px;right:12px}
@@ -1123,16 +1127,48 @@ function updateSim(){
   const reqAUW=baseAUW+ballast;
   const penSpd=Vbg*Math.sqrt(reqAUW/baseAUW);              // ballasted best-glide speed
   const outrun=penSpd<gust;                                // gust may park you upwind
-  const liftMS = WF ? WF.liftMax : spd*0.42;               // modeled orographic lift, else estimate
+  // WF.liftMax is the STRONGEST orographic lift anywhere on the grid -- it
+  // exists to normalise the heatmap. Reporting it as "rising air" told a pilot
+  // standing in a flat valley about the best ridge on the map. Sample the cell
+  // they are actually over, which is the point every other panel reports for.
+  let liftMS;
+  if(WF){
+    let here=null;
+    try{ const rc=gridRCAt(...wxRef()); if(rc) here=Math.max(0, sampleWF(WF.F.wvel, rc.r, rc.c)); }catch(e){}
+    liftMS = (here!=null) ? here : WF.liftMax;
+  } else liftMS = spd*0.42;
   // Minimum sink from the solved drag polar for this aircraft at its ACTUAL
   // ballasted weight, wing area and air density -- not a single constant.
   // Falls back to the old estimate only if physics.js failed to load.
   const ballPolar = window.SoaringPhysics
     ? SoaringPhysics.sinkPolar(AC.class, reqAUW, AC.area, env.tempC, env.elevM) : null;
   const minSink = ballPolar ? ballPolar.minSink.sink : 0.45*Math.sqrt(reqAUW/baseAUW);
-  const climbFpm=Math.round(Math.max(0,liftMS-minSink)*196.85/10)*10;
+  const slopeMS=Math.max(0,liftMS-minSink);
+
+  // This panel used to model orographic lift only, so on a light-wind thermal
+  // day it printed "~0 ft/min — Dead air" directly beneath a physics panel
+  // reporting a +0.60 m/s climb. Same screen, opposite answers, and no way for
+  // a pilot to tell which one to believe.
+  // Take the thermal number from the SAME solver the forecast block uses, so
+  // the two cannot drift apart, and say which source is carrying the day.
+  let thermalMS=null;
+  try{
+    if(document.getElementById('liveWind').checked && windCache && windCache.time){
+      const fi=Math.min(windCache.time.length-1,Math.max(0,+document.getElementById('fhour').value));
+      const ph=thermalPhysics(fi);
+      if(ph && ph.climb && Number.isFinite(ph.climb.climb)) thermalMS=Math.max(0,ph.climb.climb);
+    }
+  }catch(e){ thermalMS=null; }
+
+  const bestMS=Math.max(slopeMS, thermalMS==null?0:thermalMS);
+  const climbFpm=Math.round(bestMS*196.85/10)*10;
+  const source = (thermalMS!=null && thermalMS>slopeMS) ? 'thermal'
+               : (slopeMS>0 ? 'slope' : null);
+
   let verdict; const wf=AC.windMax/12;   // scale the breeze brackets to this aircraft
-  if(spd<2*wf) verdict="Dead air — thumbs only, it's a launch-height day. 🥱";
+  if(spd<2*wf) verdict=(thermalMS!=null&&thermalMS>0.25)
+      ? "Light wind, but the air is working — circle it, don't go hunting upwind. 🌡️"
+      : "Dead air — thumbs only, it's a launch-height day. 🥱";
   else if(spd<4*wf) verdict="Light & floaty — go minimum weight and milk every bump.";
   else if(spd<7*wf) verdict="Working breeze — nominal ballast, nice slope lift.";
   else if(spd<10*wf) verdict="It's honking — ballast up for penetration. 💪";
@@ -1141,7 +1177,8 @@ function updateSim(){
   box.innerHTML='<div class="sim-line"><span>Recommended ballast</span><b>'+(ballast>0?('+'+ballast+' g'):'none / min')+'</b></div>'
     +'<div class="sim-line"><span>Target all-up weight</span><b>'+Math.round(reqAUW)+' g</b></div>'
     +'<div class="sim-line"><span>Penetration speed</span><b style="'+(outrun?'color:var(--bad)':'')+'">'+penSpd.toFixed(1)+' m/s vs '+gust.toFixed(0)+' gust</b></div>'
-    +'<div class="sim-line"><span>Modeled rising air</span><b>~'+climbFpm+' ft/min</b></div>'
+    +'<div class="sim-line"><span>Modeled rising air</span><b>~'+climbFpm+' ft/min'
+    +(source?'<span style="opacity:.6;font-weight:600"> · '+source+'</span>':'')+'</b></div>'
     +'<div class="sim-verdict">'+verdict+'</div>';
   updateConditions();
 }
@@ -1255,6 +1292,16 @@ function thermalDay(i){
 // where you actually stand. Density feeds every speed and sink number we show,
 // so prefer the real terrain when it is loaded. Bilinear, to avoid a readout
 // that steps as the map is panned across cell boundaries.
+// Grid row/col under a lat/lon, for sampling the wind field where the pilot
+// actually is. Row 0 is the NORTH edge, same convention as terrainElevationAt.
+function gridRCAt(lat, lon){
+  if(!G || !G.bounds) return null;
+  let b; try{ b=G.bounds; }catch(e){ return null; }
+  const n=b.getNorth(), s0=b.getSouth(), w0=b.getWest(), e0=b.getEast();
+  if(!(lat<=n && lat>=s0 && lon>=w0 && lon<=e0)) return null;
+  return { r: Math.max(0,Math.min(G.h-1,Math.round((n-lat)/(n-s0)*(G.h-1)))),
+           c: Math.max(0,Math.min(G.w-1,Math.round((lon-w0)/(e0-w0)*(G.w-1)))) };
+}
 function terrainElevationAt(lat, lon){
   if(!G || !G.z || !G.bounds) return null;
   let b; try{ b=G.bounds; }catch(e){ return null; }
