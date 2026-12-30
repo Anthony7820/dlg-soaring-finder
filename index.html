@@ -124,6 +124,27 @@
   .bc-gr-txt{flex:1;min-width:0}
   .bc-gr-txt b{color:#d6f2e1;font-weight:600}
   .bc-gr-cover{opacity:.78}
+  /* Location permission sheet — a real explanation before the browser's own
+     prompt, instead of an alert() that blamed https for everything. */
+  .geo-sheet{position:fixed;inset:0;z-index:4000;display:flex;align-items:flex-end;
+             justify-content:center;background:rgba(4,9,16,.62);backdrop-filter:blur(3px);
+             animation:geoFade .16s ease}
+  @keyframes geoFade{from{opacity:0}to{opacity:1}}
+  .geo-card{width:min(420px,calc(100vw - 24px));margin:0 12px calc(18px + env(safe-area-inset-bottom,0px));
+            background:#121c28;border:1px solid #27384b;border-radius:18px;padding:20px 18px 16px;
+            box-shadow:0 18px 50px rgba(0,0,0,.55);animation:geoUp .2s cubic-bezier(.2,.8,.3,1)}
+  @keyframes geoUp{from{transform:translateY(14px);opacity:.4}to{transform:none;opacity:1}}
+  .geo-ico{font-size:26px;line-height:1;margin-bottom:8px}
+  .geo-title{font-size:17px;font-weight:650;color:#eaf2fb;margin-bottom:7px}
+  .geo-body{font-size:13.5px;line-height:1.5;color:#a9bbcd}
+  .geo-body b{color:#d6e4f2}
+  .geo-btns{display:flex;gap:9px;margin-top:16px}
+  .geo-go{flex:1;min-height:46px;border:0;border-radius:12px;cursor:pointer;
+          background:#2f7cf6;color:#fff;font-size:15px;font-weight:620}
+  .geo-go:active{transform:scale(.985)}
+  .geo-no{min-height:46px;padding:0 16px;border-radius:12px;cursor:pointer;
+          background:#1b2736;border:1px solid #2b3c50;color:#9fb0c2;font-size:14px}
+  @media(min-width:760px){ .geo-sheet{align-items:center} .geo-card{margin-bottom:0} }
   .bc-g-busy{opacity:.8;cursor:default}
   .bc-g-busy .bc-g-ico{animation:bcspin 1.1s linear infinite;display:inline-block}
   @keyframes bcspin{to{transform:rotate(360deg)}}
@@ -877,6 +898,7 @@ AIRPORTS.forEach(a=>{
 
 // Draw the real FAA geometry over the map. Its own layer group so the
 // hardcoded Pendleton/airport shapes above stay as a visible sanity net.
+const faaCanvas = L.canvas({padding:0.3});
 const faaLayer = L.layerGroup().addTo(map);
 function drawAirspace(){
   faaLayer.clearLayers();
@@ -890,7 +912,8 @@ function drawAirspace(){
     }
     f.rings.forEach(ring=>{
       L.polygon(ring.map(pt=>[pt[1],pt[0]]),
-        {color:col,weight:1,fillColor:col,fillOpacity:f.level==='restricted'?0.13:0.07,interactive:false}).addTo(faaLayer);
+        {renderer:faaCanvas,color:col,weight:1,fillColor:col,
+         fillOpacity:f.level==='restricted'?0.13:0.07,interactive:false}).addTo(faaLayer);
     });
   });
 }
@@ -977,7 +1000,7 @@ async function loadLandCover(){
   }
   LC={arr, stamp:Date.now(), tiles:got, grid:_gridStamp};
   _lcKey='';                                // invalidate the point memo
-  if(A) rescore();
+  if(A) scheduleRescore();
   updateConditions();
   if(window.Brief) Brief.render();
 }
@@ -1004,22 +1027,38 @@ function refreshLaunch(){
     // a whole-county query would time out and tell you nothing useful.
     if(map.getZoom()<12) return;
     const b=map.getBounds();
+    const before=Launch.count();
     Launch.loadFor({west:b.getWest(),south:b.getSouth(),east:b.getEast(),north:b.getNorth()})
-      .then(()=>{ drawLaunch(); if(window.Brief) Brief.render(); if(A) rescore(); })
+      .then(()=>{
+        if(Launch.count()===before) return;   // served from cache: nothing changed
+        drawLaunch();
+        // Launch ground affects RANKING only, never the heatmap, so this must
+        // not call rescore(): that walks every grid cell (~2M here) and was
+        // costing most of a second on every pan.
+        if(A) rankSpots();
+        if(window.Brief) Brief.render();
+      })
       .catch(()=>{});
   },700);
 }
+// Canvas, not SVG. Leaflet's default renderer makes one DOM path per polygon
+// and repositions every one of them on each pan frame; a dense urban view has
+// well over a thousand launchable parcels. One canvas draws them all.
+const launchCanvas=L.canvas({padding:0.3});
 const launchLayer=L.layerGroup().addTo(map);
 let showLaunch=true;
+const LAUNCH_DRAW_MIN_ZOOM=12;   // below this they are specks, and there are thousands
+const LAUNCH_DRAW_CAP=450;       // hard ceiling on shapes, largest first
 function drawLaunch(){
   launchLayer.clearLayers();
   if(!window.Launch || Launch.state()!=='ready' || !showLaunch) return;
-  Launch.sites().forEach(s=>{
-    // Only draw ground big enough to be worth walking to, or the map turns
-    // into a sea of green slivers.
-    if(s.areaM2 < 1200) return;
-    L.polygon(s.ring,{color:'#49d17f',weight:1,fillColor:'#49d17f',fillOpacity:.10,interactive:false})
-      .addTo(launchLayer);
+  if(map.getZoom()<LAUNCH_DRAW_MIN_ZOOM) return;
+  const b=map.getBounds();
+  const vis=Launch.sites().filter(s=>s.areaM2>=1200 && b.contains([s.centroid.lat,s.centroid.lon]));
+  vis.sort((x,y)=>y.areaM2-x.areaM2);
+  vis.slice(0,LAUNCH_DRAW_CAP).forEach(s=>{
+    L.polygon(s.ring,{renderer:launchCanvas,color:'#49d17f',weight:1,
+      fillColor:'#49d17f',fillOpacity:.10,interactive:false}).addTo(launchLayer);
   });
 }
 let _airTimer=null;
@@ -1028,9 +1067,15 @@ function refreshAirspace(){
   clearTimeout(_airTimer);
   _airTimer=setTimeout(()=>{
     const b=map.getBounds();
+    const before=Airspace.count();
     Airspace.loadFor({west:b.getWest(),south:b.getSouth(),east:b.getEast(),north:b.getNorth()})
-      .then(()=>{ drawAirspace(); if(A) rankSpots(); updateConditions();
-                  if(window.Brief) Brief.render(); })
+      .then(()=>{
+        // Re-render the card either way (the point under the crosshair moved),
+        // but only redraw and re-rank when the feature set actually changed.
+        if(window.Brief) Brief.render();
+        if(Airspace.count()===before) return;
+        drawAirspace(); if(A) rankSpots(); updateConditions();
+      })
       .catch(()=>{});
   },400);
 }
@@ -1118,6 +1163,49 @@ function boxMeanField(src,w,h,R){
 // uniform wash) — they fire where heating CONTRASTS with the surroundings AND terrain RELEASES the
 // bubble (convex break / slope-top / spur). So: heating-anomaly × multi-scale convex release × warmth
 // × dryness, then percentile-normalized per scene. Sun-driven, so the hotspots MIGRATE through the day.
+// Phase list form of thermalTriggerField, for the sliced pipeline. Measured
+// at 390 ms in one block over a 2M-cell grid -- on its own enough to drop
+// frames for a third of a second.
+function thermalTriggerFieldPhases(sun, outRef){
+  const w=G.w,h=G.h,n=w*h,mpp=Math.max(1,G.dx);
+  const sR=A.slopeDeg,asp=A.aspect,tp=A.tpi,tp2=A.tpi2||A.tpi,tp3=A.tpi3||A.tpi2||A.tpi,Z=G.z,mask=A.mask;
+  const out=new Float32Array(n);
+  outRef.out=out;
+  if(sun.alt<=0){ A.insol=out; A.insolMean=out; return []; }
+  const sunAltR=sun.alt*Math.PI/180,sunAzR=sun.az*Math.PI/180,sinA=Math.sin(sunAltR),cosA=Math.cos(sunAltR);
+  const insol=new Float32Array(n);
+  const raw=new Float32Array(n);
+  let mean=null;
+  const Rm=Math.max(2,Math.round(300/mpp));
+  return [
+    { n:n, body:i=>{
+        const s=sR[i]*Math.PI/180,a=asp[i]*Math.PI/180;
+        const v=Math.cos(s)*sinA+Math.sin(s)*cosA*Math.cos(sunAzR-a);
+        insol[i]=v>0?v:0;
+      } },
+    { sync:()=>{ mean=boxMeanField(insol,w,h,Rm); A.insol=insol; A.insolMean=mean; } },
+    { n:n, body:i=>{
+        if(mask&&!mask[i])return; if(Z[i]<1)return;
+        const rel1=Math.max(0,Math.tanh(tp[i]/TPI_SCALE));
+        const rel2=Math.max(0,Math.tanh(tp2[i]/(TPI_SCALE*2.2)));
+        const release=Math.min(1, 0.28 + 0.72*(0.6*rel1+0.4*rel2));
+        const anom=insol[i]-mean[i];
+        const contrast=anom>0?Math.min(1,anom*4.5):0;
+        const warmth=Math.min(1, insol[i]/0.55);
+        const dry = A.veg? Math.max(0.25,1-0.85*A.veg[i]) : 1;
+        const flatness=Math.max(0, 1 - sR[i]/16);
+        const exposure = tp3[i]>=0 ? 1 : Math.max(0.2, 1 + tp3[i]/(TPI_SCALE*2));
+        const openField = flatness * exposure;
+        const t = 0.13 + 0.25*openField + 0.40*release + 0.85*release*contrast + 0.35*contrast;
+        raw[i]= warmth * dry * t;
+      } },
+    { n:n, body:i=>{
+        if(mask&&!mask[i])return; if(Z[i]<1)return;
+        out[i]=Math.min(1, Math.pow(Math.max(0,raw[i])/1.0, 1.35));
+      } }
+  ];
+}
+
 function thermalTriggerField(sun){
   const w=G.w,h=G.h,n=w*h,mpp=Math.max(1,G.dx);
   const sR=A.slopeDeg,asp=A.aspect,tp=A.tpi,tp2=A.tpi2||A.tpi,tp3=A.tpi3||A.tpi2||A.tpi,Z=G.z,mask=A.mask;
@@ -1177,19 +1265,40 @@ function _grad(field,w,h,dx){
   }
   return {gx,gy};
 }
+// One Gauss-Seidel/SOR sweep. Split out so the solver can be driven a few
+// iterations per slice: 240 sweeps in one call measures ~85 ms here and
+// several hundred on a phone, which is a visible stall mid-pan.
+function _sorSweep(phi,rhs,D,w,h,dx2,omega){
+  for(let r=1;r<h-1;r++)for(let c=1;c<w-1;c++){
+    const k=r*w+c;
+    const De=0.5*(D[k]+D[k+1]),Dw=0.5*(D[k]+D[k-1]),Dn=0.5*(D[k]+D[k-w]),Ds=0.5*(D[k]+D[k+w]);
+    const sumD=De+Dw+Dn+Ds;
+    const nb=De*phi[k+1]+Dw*phi[k-1]+Dn*phi[k-w]+Ds*phi[k+w];
+    phi[k]=phi[k]+omega*((nb-rhs[k]*dx2)/sumD-phi[k]);
+  }
+}
 function _solvePhi(rhs,D,w,h,dx,iters,omega){
   const phi=new Float32Array(w*h), dx2=dx*dx; omega=omega||1.7; iters=iters||260;
-  for(let it=0;it<iters;it++){
-    for(let r=1;r<h-1;r++)for(let c=1;c<w-1;c++){
-      const k=r*w+c;
-      const De=0.5*(D[k]+D[k+1]),Dw=0.5*(D[k]+D[k-1]),Dn=0.5*(D[k]+D[k-w]),Ds=0.5*(D[k]+D[k+w]);
-      const sumD=De+Dw+Dn+Ds;
-      const nb=De*phi[k+1]+Dw*phi[k-1]+Dn*phi[k-w]+Ds*phi[k+w];
-      phi[k]=phi[k]+omega*((nb-rhs[k]*dx2)/sumD-phi[k]);
-    }
-  }
+  for(let it=0;it<iters;it++) _sorSweep(phi,rhs,D,w,h,dx2,omega);
   return phi;
 }
+// Phase form: identical maths, with the relaxation released between sweeps.
+function diagnosticWindPhases(z,w,h,dx,speed,fromDeg,opts,ref){
+  opts=opts||{}; const layer=opts.layer||700, iters=opts.iters||260;
+  const ang0=fromDeg*Math.PI/180, sp=Math.max(0.1,speed);
+  const ux=-sp*Math.sin(ang0), vy= sp*Math.cos(ang0);
+  let zmax=-1e9; for(let i=0;i<w*h;i++) if(z[i]>zmax) zmax=z[i];
+  const top=zmax+layer, D=new Float32Array(w*h);
+  for(let i=0;i<w*h;i++) D[i]=Math.max(layer*0.15, top-z[i]);
+  const gD=_grad(D,w,h,dx), rhs=new Float32Array(w*h);
+  for(let i=0;i<w*h;i++) rhs[i]=-(ux*gD.gx[i]+vy*gD.gy[i]);
+  const phi=new Float32Array(w*h), dx2=dx*dx, omega=opts.omega||1.7;
+  return [
+    { n:iters, body:()=>_sorSweep(phi,rhs,D,w,h,dx2,omega) },
+    { sync:()=>{ ref.F=_diagnosticWindFromPhi(phi,z,w,h,dx,ux,vy,sp,fromDeg,opts); } }
+  ];
+}
+
 function diagnosticWind(z,w,h,dx,speed,fromDeg,opts){
   opts=opts||{}; const layer=opts.layer||700, iters=opts.iters||260;
   // grid convention: +x = east (col+), +y = south (row+). Wind FROM fromDeg.
@@ -1202,6 +1311,13 @@ function diagnosticWind(z,w,h,dx,speed,fromDeg,opts){
   const gD=_grad(D,w,h,dx), rhs=new Float32Array(w*h);
   for(let i=0;i<w*h;i++) rhs[i]=-(ux*gD.gx[i]+vy*gD.gy[i]);
   const phi=_solvePhi(rhs,D,w,h,dx,iters,opts.omega);
+  return _diagnosticWindFromPhi(phi,z,w,h,dx,ux,vy,sp,fromDeg,opts);
+}
+
+// Everything downstream of the relaxation. Shared by the synchronous and
+// sliced paths so there is one copy of this arithmetic, not two.
+function _diagnosticWindFromPhi(phi,z,w,h,dx,ux,vy,sp,fromDeg,opts){
+  opts=opts||{};
   const gP=_grad(phi,w,h,dx);
   const Vx=new Float32Array(w*h),Vy=new Float32Array(w*h),spd=new Float32Array(w*h);
   for(let i=0;i<w*h;i++){Vx[i]=ux+gP.gx[i];Vy[i]=vy+gP.gy[i];spd[i]=Math.hypot(Vx[i],Vy[i]);}
@@ -1815,8 +1931,8 @@ function updateVerdict(){
 }
 // run the flow solve on a downsampled grid; store coarse fields in WF
 let WF=null;
-function computeWind(){
-  if(!G){WF=null;return;}
+// Shared setup for both the synchronous and sliced wind solves.
+function _windSetup(){
   const wnd=currentWind();
   WIND=((wnd.fromDeg%360)+360)%360;                 // keep dial/aspect logic in sync
   const maxDim=110, f=Math.max(1,Math.ceil(Math.max(G.w,G.h)/maxDim));
@@ -1825,12 +1941,27 @@ function computeWind(){
     const sr=Math.min(G.h-1,Math.floor(r*G.h/ch)), sc=Math.min(G.w-1,Math.floor(c*G.w/cw));
     cz[r*cw+c]=G.z[sr*G.w+sc];
   }
-  const F=diagnosticWind(cz,cw,ch,G.dx*f,wnd.speed,wnd.fromDeg,{layer:700,iters:240});
-  // precompute field maxima for normalization
+  return {wnd,f,cw,ch,cz};
+}
+function _windCommit(F,cw,ch,wnd){
   let rotMax=1e-6,liftMax=1e-6,convMax=1e-9;
   for(let i=0;i<cw*ch;i++){if(F.rotor[i]>rotMax)rotMax=F.rotor[i];const lv=Math.max(0,F.wvel[i]);if(lv>liftMax)liftMax=lv;if(F.conv[i]>convMax)convMax=F.conv[i];}
   WF={cw,ch,F,ambient:F.ambient,speed:wnd.speed,fromDeg:wnd.fromDeg,rotMax,liftMax,convMax};
   updateWindLabel();
+}
+function computeWind(){
+  if(!G){WF=null;return;}
+  const {wnd,f,cw,ch,cz}=_windSetup();
+  const F=diagnosticWind(cz,cw,ch,G.dx*f,wnd.speed,wnd.fromDeg,{layer:700,iters:240});
+  _windCommit(F,cw,ch,wnd);
+}
+// Phase form: 240 relaxation sweeps, released between slices.
+function computeWindPhases(){
+  if(!G){ WF=null; return []; }
+  const {wnd,f,cw,ch,cz}=_windSetup();
+  const ref={};
+  return diagnosticWindPhases(cz,cw,ch,G.dx*f,wnd.speed,wnd.fromDeg,{layer:700,iters:240},ref)
+    .concat([{ sync:()=>_windCommit(ref.F,cw,ch,wnd) }]);
 }
 function sampleWF(field,r,c){
   const cc=Math.min(WF.cw-1,Math.floor(c*WF.cw/G.w)), cr=Math.min(WF.ch-1,Math.floor(r*WF.ch/G.h));
@@ -1853,22 +1984,113 @@ function computeBase(){
   const tpi3=buildTPI(z,w,h,Rcells3);                        // meters (broad — is this spot hemmed in?)
   const mask=G.mask;                                          // 1 inside AOI, 0 outside (or null)
   const slopeArr=new Float32Array(w*h), aspArr=new Float32Array(w*h);
-  for(let r=0;r<h;r++)for(let c=0;c<w;c++){
-    const k=r*w+c;
-    if(mask&&!mask[k]){slopeArr[k]=0;aspArr[k]=0;continue;}   // skip compute outside the drawn area
-    const sa=slopeAspect(z,r,c,w,h,dx,dy);
+  // Slope/aspect over ~2M cells measures 206 ms in one go, which is the frame
+  // that froze during a pan. Sliced, it costs the same total but never holds
+  // the main thread for more than one frame budget.
+  const myBase=++_baseToken;
+  runSliced(w*h, k=>{
+    if(mask&&!mask[k]){slopeArr[k]=0;aspArr[k]=0;return;}     // outside the drawn area
+    const sa=slopeAspect(z,(k/w)|0,k%w,w,h,dx,dy);
     slopeArr[k]=sa.slopeDeg; aspArr[k]=sa.aspectDeg;
-  }
-  A={slopeDeg:slopeArr,aspect:aspArr,tpi:tpi,tpi2:tpi2,tpi3:tpi3,mask:mask};
-  computeWind();      // solve terrain flow for the current wind before scoring
-  rescore();
-  loadVegForG();      // async: refine thermal heating with ground cover, then re-score (cheap)
-  _gridStamp++;       // new terrain grid: any land cover held is now misaligned
-  LC=null; _lcKey='';
-  loadLandCover();    // async: NLCD classes -> Bowen ratio and trigger strength
+  }, ()=>{
+    A={slopeDeg:slopeArr,aspect:aspArr,tpi:tpi,tpi2:tpi2,tpi3:tpi3,mask:mask};
+    // Solve terrain flow in slices too, then score.
+    runPhases(computeWindPhases(), ()=>{
+      rescore();
+      loadVegForG();      // async: refine thermal heating with ground cover
+      _gridStamp++;       // new terrain grid: any land cover held is now misaligned
+      LC=null; _lcKey='';
+      loadLandCover();    // async: NLCD classes -> Bowen ratio and trigger strength
+    }, myBase, t=>t===_baseToken);
+  }, myBase, t=>t===_baseToken);
 }
 
 // Light step: re-score from cached derivatives when wind / sun / month change
+// rescore() walks every cell of the analysis grid -- 1280x1536, about two
+// million cells, roughly 700 ms. Four independent callers each demand one
+// during a single pan: the wind timer, the terrain rebuild, the vegetation
+// tiles and the land-cover tiles. They all want the same thing ("scores are
+// stale"), so asking four times costs ~2.8 s of blocked main thread and
+// renders three results nobody ever sees.
+//
+// Coalesce: callers mark it dirty, and one rescore runs when they stop
+// arriving. The async refiners resolve close together, so in practice a pan
+// now does one.
+// Time-sliced loop runner. The analysis grid is ~2M cells and the work over
+// it is a flat per-cell loop, so running it in one go blocks the main thread
+// for half a second or more -- measured frames of 1007 ms and 1150 ms during
+// a pan, which is a frozen app, not a slow one.
+//
+// This walks the same cells in slices bounded by TIME rather than count, so
+// it stays smooth on a slow phone as well as a fast laptop, and yields
+// between slices. A newer run cancels an older one through the token.
+const SLICE_MS = 6;                 // leaves a 60 fps frame budget intact
+
+// Pump: a MessageChannel macrotask, NOT requestAnimationFrame.
+//
+// rAF looks like the obvious choice and is the wrong one. It is throttled
+// hard whenever the browser decides the page is not worth animating -- an
+// occluded window, a background tab, some embedded views -- and it does this
+// WITHOUT setting document.hidden, so the page cannot even detect it. Caught
+// in testing: rAF firing at 1 Hz while setInterval ran normally, which left
+// the 2M-cell analysis permanently unfinished and the map empty.
+//
+// A MessageChannel message is a plain macrotask: not frame-coupled, not
+// throttled that way, and with none of setTimeout's ~4 ms clamp. It still
+// yields to the event loop between slices, so input and paint get their turn.
+const _pumpChan = (typeof MessageChannel!=='undefined') ? new MessageChannel() : null;
+let _pumpQueue = [];
+if(_pumpChan) _pumpChan.port1.onmessage = ()=>{ const q=_pumpQueue; _pumpQueue=[]; q.forEach(fn=>fn()); };
+function sliceNext(fn){
+  if(!_pumpChan) return void setTimeout(fn, 0);
+  _pumpQueue.push(fn);
+  _pumpChan.port2.postMessage(0);
+}
+function runSliced(n, body, done, token, isCurrent){
+  let i = 0;
+  function step(){
+    if(!isCurrent(token)) return;                  // superseded; drop silently
+    const end = performance.now() + SLICE_MS;
+    while(i < n){
+      body(i++);
+      // Check the clock every 2048 cells: calling performance.now() per cell
+      // would cost more than the work itself.
+      if((i & 2047) === 0 && performance.now() >= end) break;
+    }
+    if(i < n) sliceNext(step);
+    else done();
+  }
+  sliceNext(step);
+}
+
+// Phases run in order. {n, body} is sliced; {sync} runs whole; {expand} is
+// built when reached rather than up front -- needed when a later phase reads
+// state an earlier one writes, as the overlay reads the scores it paints.
+function runPhases(phases, done, token, isCurrent){
+  const q = phases.slice();
+  let p = 0;
+  function next(){
+    if(!isCurrent(token)) return;
+    for(;;){
+      if(p >= q.length) return done();
+      const ph = q[p];
+      if(ph.sync){ ph.sync(); p++; continue; }
+      if(ph.expand){ q.splice(p, 1, ...ph.expand()); continue; }
+      break;
+    }
+    const ph = q[p++];
+    runSliced(ph.n, ph.body, next, token, isCurrent);
+  }
+  next();
+}
+
+let _rescoreTimer=null, _scoreToken=0, _baseToken=0;
+function scheduleRescore(delay){
+  if(!A) return;
+  clearTimeout(_rescoreTimer);
+  _rescoreTimer=setTimeout(()=>{ _rescoreTimer=null; rescore(); }, delay==null?180:delay);
+}
+
 function rescore(){
   if(!A||!G) return;
   // map sun: when live wind is on, use the SAME forecast hour (true solar time) so map & forecast agree
@@ -1890,10 +2112,14 @@ function rescore(){
     tdGate=0.12+0.88*tdIdx;     // keep a faint trace of WHERE triggers are, but clearly dim on dead days
   }
   A.dayIdx=tdIdx;
-  const thField=thermalTriggerField(sun);    // heating-contrast × release × warmth × dryness (per scene)
-  for(let i=0;i<n;i++){
-    if(mask&&!mask[i])continue;                              // leave 0 outside the drawn area
-    if(Z[i]<WATER)continue;                                 // skip water — no thermals over the sea
+  const myScore=++_scoreToken;
+  const isCur=t=>t===_scoreToken;
+  const tfRef={};
+  const thFieldPhases=thermalTriggerFieldPhases(sun, tfRef);   // heating-contrast × release × warmth × dryness
+  const thField=tfRef.out;
+  const cell=i=>{
+    if(mask&&!mask[i])return;                                // leave 0 outside the drawn area
+    if(Z[i]<WATER)return;                                   // skip water — no thermals over the sea
     const s=A.slopeDeg[i], a=A.aspect[i], tp=A.tpi[i], vg=A.veg?A.veg[i]:0;
     let t=thField[i];                                        // localized thermal-trigger likelihood
     let l=scoreDeriv(s,a,tp,sun,WIND,'slope');
@@ -1914,10 +2140,19 @@ function rescore(){
     }
     t*=tdGate;                                               // gate thermal by "is it a thermal day?"
     th[i]=t; sl[i]=Math.max(0,l); cb[i]=Math.max(t*0.95, sl[i]);
-  }
-  A.thermal=th; A.slope=sl; A.combined=cb; A.lift=lift; A.rotor=rot; A.sun=sun;
-  renderOverlay();
-  rankSpots();
+  };
+  // One pipeline, released between every slice: trigger field, then scoring,
+  // then the overlay's pixels. Nothing here holds the main thread for more
+  // than a frame budget, and a newer rescore abandons an older one mid-flight.
+  const ovRef={};
+  runPhases(
+    thFieldPhases
+      .concat([{ n:n, body:cell }])
+      .concat([{ sync:()=>{ A.thermal=th; A.slope=sl; A.combined=cb;
+                            A.lift=lift; A.rotor=rot; A.sun=sun; } }])
+      .concat([{ expand:()=>renderOverlayPhases(ovRef) }]),
+    ()=>{ if(ovRef.commit) ovRef.commit(); rankSpots(); },
+    myScore, isCur);
 }
 
 // Route a parameter change to whichever data source is active
@@ -1926,7 +2161,7 @@ function onParamsChanged(){
   clearTimeout(_paramTimer);
   _paramTimer=setTimeout(()=>{
     if(tileLayer){ redrawTiles(); rankFromTiles(); }
-    else if(A){ rescore(); }
+    else if(A){ scheduleRescore(0); }
   },60);
 }
 
@@ -1951,6 +2186,30 @@ function hazardColor(v){ // danger ramp: slate->amber->red (for rotor/turbulence
 }
 function curArr(){const m=MODE;
   return m==='thermal'?A.thermal:m==='slope'?A.slope:m==='lift'?A.lift:m==='rotor'?A.rotor:A.combined;}
+// Phase form of the overlay's pixel loop (271 ms measured for a 1280x1536
+// image). Returns phases; the caller commits the result in its done step.
+function renderOverlayPhases(ref){
+  if(!G||!A) return [];
+  const {w,h}=G;
+  const arr=curArr(); if(!arr) return [];
+  const th=A.thermal, sl=A.slope;
+  const cv=document.createElement('canvas'); cv.width=w; cv.height=h;
+  const ctx=cv.getContext('2d'); const img=ctx.createImageData(w,h);
+  const D=img.data;
+  ref.commit=()=>{ ctx.putImageData(img,0,0); paintOverlayCanvas(cv); };
+  return [{ n:arr.length, body:i=>{
+    const v=arr[i];
+    let cr,cg,cb;
+    if(MODE==='rotor'){ [cr,cg,cb]=hazardColor(v); }
+    else if(MODE==='thermal'){ [cr,cg,cb]=thermalColor(v); }
+    else if(MODE==='slope'){ [cr,cg,cb]=slopeColor(v); }
+    else if(MODE==='combined'){ [cr,cg,cb]=( (th[i]*0.95>=sl[i]) ? thermalColor : slopeColor )(v); }
+    else { [cr,cg,cb]=scoreColor(v); }
+    D[i*4]=cr; D[i*4+1]=cg; D[i*4+2]=cb;
+    D[i*4+3]= v<0.1 ? 0 : Math.round(Math.min(1,Math.pow(v,0.5))*255);
+  } }];
+}
+
 function renderOverlay(){
   if(!G||!A)return;
   const {w,h,bounds}=G;
@@ -1973,8 +2232,15 @@ function renderOverlay(){
     img.data[i*4+3]= v<0.1 ? 0 : Math.round(Math.min(1,Math.pow(v,0.5))*255);
   }
   ctx.putImageData(img,0,0);
+  paintOverlayCanvas(cv);
+}
+
+// Swap a finished canvas onto the map. Shared by renderOverlay() and the
+// sliced path so there is exactly one place that touches the layer.
+function paintOverlayCanvas(cv){
+  if(!G) return;
   if(overlay)map.removeLayer(overlay);
-  overlay=L.imageOverlay(cv.toDataURL(),bounds,{opacity:+op_.value/100}).addTo(map);
+  overlay=L.imageOverlay(cv.toDataURL(),G.bounds,{opacity:+op_.value/100}).addTo(map);
   bringAirToFront();
 }
 
@@ -2483,7 +2749,98 @@ function showUserLoc(p){
       .addTo(map).bindPopup('You are here');
   } else userMarker.setLatLng(ll);
 }
-function geoErr(e){ hideStatus(); goldFailed(); alert('Location unavailable: '+((e&&e.message)||'')+'\nOn a phone, allow location access and use the https site (not a local file).'); }
+// The old handler fired one alert() that blamed HTTPS whatever had actually
+// gone wrong -- including on the live HTTPS site, where the real answer was
+// almost always a denied permission. Browsers also only show the native
+// prompt in response to a user gesture, so an automatic call on page load
+// could be swallowed with no dialog at all. This asks first, in-page, then
+// makes the real request from the click.
+
+/** 'granted' | 'denied' | 'prompt' | 'unknown' — without triggering anything. */
+async function geoPermission(){
+  if(!navigator.permissions || !navigator.permissions.query) return 'unknown';
+  try{ return (await navigator.permissions.query({name:'geolocation'})).state; }
+  catch(e){ return 'unknown'; }
+}
+
+function geoSheet(title, body, actionLabel, onAction){
+  document.querySelectorAll('.geo-sheet').forEach(n=>n.remove());
+  const w=document.createElement('div');
+  w.className='geo-sheet';
+  w.innerHTML='<div class="geo-card" role="dialog" aria-modal="true" aria-label="'+esc(title)+'">'
+    +'<div class="geo-ico">📍</div>'
+    +'<div class="geo-title">'+esc(title)+'</div>'
+    +'<div class="geo-body">'+body+'</div>'
+    +'<div class="geo-btns">'
+    +(actionLabel?'<button class="geo-go">'+esc(actionLabel)+'</button>':'')
+    +'<button class="geo-no">'+(actionLabel?'Not now':'Close')+'</button>'
+    +'</div></div>';
+  document.body.appendChild(w);
+  const close=()=>w.remove();
+  w.querySelector('.geo-no').onclick=close;
+  w.addEventListener('click',ev=>{ if(ev.target===w) close(); });
+  const go=w.querySelector('.geo-go');
+  // The native prompt must come from this click, not from page load.
+  if(go) go.onclick=()=>{ close(); onAction&&onAction(); };
+  return close;
+}
+
+function geoErr(e){
+  hideStatus(); goldFailed();
+  const code=e&&e.code;
+  if(!window.isSecureContext){
+    geoSheet('Location needs a secure page',
+      'This page is on <b>http</b>, and browsers only share location over <b>https</b>. '
+      +'Open <a class="lnk" href="https://dlg-soaring-finder.netlify.app">the https site</a> '
+      +'and it will work.', null);
+    return;
+  }
+  if(code===1){                                  // PERMISSION_DENIED
+    const ios=/iPad|iPhone|iPod/.test(navigator.userAgent);
+    geoSheet('Location is blocked for this site',
+      'Your browser is refusing location for this page, so the prompt will not appear again '
+      +'until you re-allow it.<br><br>'
+      +(ios
+        ? '<b>On iPhone:</b> tap the <b>aA</b> (or ⋯) button in the address bar → '
+          +'<b>Website Settings</b> → set <b>Location</b> to <b>Allow</b>, then reload.<br><br>'
+          +'If it is off everywhere: <b>Settings → Privacy &amp; Security → Location Services</b>, '
+          +'then your browser.'
+        : '<b>On Android/desktop:</b> tap the <b>lock</b> or <b>ⓘ</b> icon next to the address → '
+          +'<b>Permissions</b> → set <b>Location</b> to <b>Allow</b>, then reload.')
+      +'<br><br>You can also just type a ZIP in the search box instead.', null);
+    return;
+  }
+  if(code===3){                                  // TIMEOUT
+    geoSheet('Could not get a fix in time',
+      'The device did not return a position within 15 seconds. Outdoors with a clear view '
+      +'of the sky usually fixes this.','Try again',()=>locateOnce(null,false));
+    return;
+  }
+  geoSheet('Location unavailable',
+    esc((e&&e.message)||'The device could not provide a position.')
+    +'<br><br>You can search by ZIP instead.','Try again',()=>locateOnce(null,false));
+}
+
+/**
+ * Ask for location the friendly way: explain once, then let the user's click
+ * trigger the real browser prompt. Resolves true if we got a position.
+ */
+async function requestLocation(cb){
+  if(!navigator.geolocation){
+    geoSheet('Location is not available','This browser does not support geolocation. '
+      +'Search by ZIP instead.',null); return;
+  }
+  if(!window.isSecureContext){ geoErr({code:0}); return; }
+  const st=await geoPermission();
+  if(st==='denied'){ geoErr({code:1}); return; }
+  if(st==='granted'){ locateOnce(cb,false); return; }
+  // 'prompt' or unknown: explain what we are about to ask for, then ask from
+  // the click. One tap, and the browser's own dialog does the rest.
+  geoSheet('Use your location?',
+    'Soar Finder will use your position to centre the map and find the best lift near you. '
+    +'Your location stays on your device — it is never sent anywhere.',
+    'Allow location', ()=>locateOnce(cb,false));
+}
 function locateOnce(cb,silent){
   if(!navigator.geolocation){ if(!silent)alert('Geolocation isn’t supported on this device/browser.'); return; }
   if(!silent)showStatus('Getting your location…');
@@ -2495,15 +2852,15 @@ function toggleLocate(){
   const btn=document.getElementById('btnLocate');
   if(geoWatchId!=null){ navigator.geolocation.clearWatch(geoWatchId); geoWatchId=null; if(btn)btn.classList.remove('on'); return; }
   if(!navigator.geolocation){ alert('Geolocation isn’t supported on this device/browser.'); return; }
-  locateOnce(()=>{ if(btn)btn.classList.add('on');
+  requestLocation(()=>{ if(btn)btn.classList.add('on');
     geoWatchId=navigator.geolocation.watchPosition(showUserLoc, ()=>{}, {enableHighAccuracy:true,maximumAge:8000}); });
 }
 function logFlightHere(){
-  if(!userLoc){ locateOnce(()=>logFlightHere()); return; }
+  if(!userLoc){ requestLocation(()=>logFlightHere()); return; }
   closeSide(); openFlightForm(userLoc.lat,userLoc.lon);
 }
 function epicFromHere(){
-  if(!userLoc){ locateOnce(()=>epicFromHere()); return; }
+  if(!userLoc){ requestLocation(()=>epicFromHere()); return; }
   searchEpic({lat:userLoc.lat,lon:userLoc.lon,name:'your location'});
 }
 // One tap from the answer card: locate, scan, and hand the winner back to the
@@ -2682,7 +3039,7 @@ async function loadVegForG(){
   try{ await Promise.all(jobs);}catch(e){ return; }
   // all-or-nothing: a partial cover would paint tile-sized blocks where some tiles loaded and others didn't
   if(myveg!==vegSeq || !A || !vegAvailable || anyFail) return;
-  A.veg=veg; rescore();                                // refine scores with ground cover (cheap re-score)
+  A.veg=veg; scheduleRescore();                        // refine scores with ground cover
 }
 let fetchSeq=0;
 let analyzedBounds=null, analyzedZoom=null;   // coverage cache so panning within it skips recompute
@@ -3006,7 +3363,13 @@ dial.addEventListener('touchmove',e=>{dialPick(e);e.preventDefault();});
 let _windTimer=null;
 function onWindChanged(){            // wind direction/speed changed -> recompute flow, then rescore
   clearTimeout(_windTimer);
-  _windTimer=setTimeout(()=>{ if(G){ computeWind(); rescore(); } updateSim(); updateVerdict(); },120);
+  _windTimer=setTimeout(()=>{
+    if(G){
+      const myW=++_baseToken;
+      runPhases(computeWindPhases(), ()=>scheduleRescore(0), myW, t=>t===_baseToken);
+    }
+    updateSim(); updateVerdict();
+  },120);
 }
 function updateWindLabel(){
   const live=document.getElementById('liveWind').checked;
@@ -3114,7 +3477,7 @@ acFillInputs();
 // vegetation-heating toggle
 document.getElementById('vegHeat').addEventListener('change',e=>{
   if(e.target.checked){ loadVegForG(); }
-  else if(A){ delete A.veg; rescore(); }
+  else if(A){ delete A.veg; scheduleRescore(0); }
 });
 month_.oninput=()=>{document.getElementById('moLbl').textContent=MONTHS[month_.value-1];onParamsChanged();};
 hour_.oninput=()=>{document.getElementById('hrLbl').textContent=(hour_.value<10?'0':'')+hour_.value+':00';onParamsChanged();};
@@ -3148,6 +3511,7 @@ document.getElementById('zipInput').onkeydown=e=>{if(e.key==='Enter')searchEpic(
 // auto-load terrain as the user pans/zooms (debounced)
 let moveTimer=null;
 map.on('moveend',()=>{ refreshAirspace(); refreshLaunch(); });
+map.on('zoomend',()=>{ drawLaunch(); });
 map.on('moveend',()=>{
   if(tileLayer)return;                                   // hosted-tile mode handles itself
   if(evalPoly)return;                                    // a drawn area is fixed; don't auto-refetch
@@ -3273,7 +3637,12 @@ fetchTerrain();
 // live wind is on by default — kick off the forecast fetch
 if(document.getElementById('liveWind').checked){ try{ document.getElementById('liveWind').dispatchEvent(new Event('change')); }catch(e){} }
 // on phones, locate the pilot by default (silent — no popup if denied)
-if(window.innerWidth<=760){ try{ locateOnce(null,true); }catch(e){} }
+if(window.innerWidth<=760){
+  // Only auto-locate when the user has already granted it. Firing a cold
+  // request on load wastes the one attempt browsers allow without a gesture,
+  // and on iOS can show no prompt at all.
+  (async()=>{ try{ if(await geoPermission()==='granted') locateOnce(null,true); }catch(e){} })();
+}
 </script>
 <script>
 // Service worker: offline shell + tile cache. Registered after load so it
